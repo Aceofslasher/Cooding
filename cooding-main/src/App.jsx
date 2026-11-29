@@ -8,12 +8,12 @@ import {
   Menu, MessageCircle, Moon, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Search, Send, Settings,
   ShieldCheck, Sparkles, Target, Terminal, Trash2, Upload, UserRound, X,
 } from 'lucide-react'
-import { clearGuestProgress, guestProgressKey, lessonQuizzes, lessons, practiceExercises, readGuestProgress, readProgress } from './data/learningContent'
+import { clearGuestProgress, guestProgressKey, lessonQuizzes, lessons, practiceExercises, readGuestProgress, readProgress, readStoredStreak, writeStoredStreak } from './data/learningContent'
 import LessonStudio from './components/LessonStudio'
 import { askTutor } from './services/tutorService'
 import { isCloudConfigured, supabase } from './services/supabase'
 import { loadCloudProgress, saveCloudAttempt, saveCloudLessonProgress, saveCloudProfile, saveCloudQuizAttempt } from './services/progressService'
-import { loadTutorHistory, saveTutorMessage, startTutorConversation } from './services/tutorHistory'
+import { loadTutorHistory, readTutorModes, saveTutorMessage, startTutorConversation, writeTutorModes } from './services/tutorHistory'
 import { deletePlaygroundProject, listPlaygroundProjects, loadPlaygroundProject, savePlaygroundProject } from './services/playgroundService'
 import { deleteSharedCustomLesson, loadSharedCustomLessons, publishCustomLessons } from './services/customLessonService'
 import { readCustomLessons, saveCustomLessons } from './services/lessonLibrary'
@@ -108,6 +108,18 @@ function mergeCloudProgress(fresh, previous, keepLocal) {
   }
 }
 
+function pickStreak(first, second) {
+  if (!first) return second
+  if (!second) return first
+  const firstDay = first.day || first.lastDay || ''
+  const secondDay = second.day || second.lastDay || ''
+  if (firstDay !== secondDay) return firstDay > secondDay ? first : second
+  const firstLast = first.lastDay || ''
+  const secondLast = second.lastDay || ''
+  if (firstLast !== secondLast) return firstLast > secondLast ? first : second
+  return (Number(first.count) || 0) >= (Number(second.count) || 0) ? first : second
+}
+
 
 function App() {
   const [progress, setProgress] = useState(readProgress)
@@ -161,6 +173,15 @@ function App() {
   }, [authReady, authUser, progress])
 
   useEffect(() => {
+    if (!authUser) return
+    const modes = { ...readTutorModes(authUser.id) }
+    for (const message of progress.messages || []) {
+      if (message.tutorMode) modes[message.id] = message.tutorMode
+    }
+    writeTutorModes(authUser.id, modes)
+  }, [authUser, progress.messages])
+
+  useEffect(() => {
     if (!supabase) return undefined
     let active = true
     const applySession = (session) => {
@@ -195,10 +216,14 @@ function App() {
     const userId = authUser.id
     const guest = readGuestProgress()
     setCloudLoading(true)
+    const storedStreak = readStoredStreak(userId)
     loadCloudProgress(userId).then((cloudProgress) => {
       if (!active) return
       const customIds = new Set(customLessons.map((lesson) => lesson.id))
-      setProgress((previous) => mergeCloudProgress(cloudProgress, previous, () => true))
+      setProgress((previous) => {
+        const merged = mergeCloudProgress(cloudProgress, previous, () => true)
+        return { ...merged, streak: pickStreak(previous.streak, storedStreak) || merged.streak }
+      })
       const pendingStarted = guest.lessonsStarted.filter((id) => !customIds.has(id) && !guest.lessonsCompleted.includes(id))
       const pendingCompleted = guest.lessonsCompleted.filter((id) => !customIds.has(id))
       const pendingAttempts = guest.attempts.filter((attempt) => !customIds.has(attempt.lessonId))
@@ -230,6 +255,11 @@ function App() {
   }, [authUser, customLessons])
 
   useEffect(() => {
+    if (!authUser || (!progress.streak?.day && !progress.streak?.lastDay)) return
+    writeStoredStreak(authUser.id, progress.streak)
+  }, [authUser, progress.streak])
+
+  useEffect(() => {
     const ready = lessonsReadyToComplete(progress, allLessons, lessonQuizzes)
     if (!ready.length) return
     setProgress((previous) => {
@@ -259,6 +289,7 @@ function App() {
       return
     }
     let active = true
+    const storedModes = readTutorModes(authUser.id)
     loadTutorHistory(authUser.id).then(({ conversationId, messages }) => {
       if (!active) return
       tutorConversationRef.current = conversationId
@@ -266,7 +297,8 @@ function App() {
       setProgress((previous) => {
         const known = new Set(messages.map((message) => message.id))
         const localOnly = (previous.messages || []).filter((message) => !known.has(message.id))
-        const merged = [...messages, ...localOnly].sort((first, second) => new Date(first.createdAt || 0) - new Date(second.createdAt || 0))
+        const restored = messages.map((message) => (storedModes[message.id] ? { ...message, tutorMode: storedModes[message.id] } : message))
+        const merged = [...restored, ...localOnly].sort((first, second) => new Date(first.createdAt || 0) - new Date(second.createdAt || 0))
         return { ...previous, messages: merged }
       })
     }).catch((error) => setToast(error instanceof Error ? `Could not load tutor history: ${error.message}` : 'Could not load tutor history'))
@@ -388,8 +420,8 @@ function App() {
     }
   }
 
-  function newTutorConversation() {
-    setProgress((previous) => ({ ...previous, messages: [] }))
+  function newTutorConversation(mode = 'learning') {
+    setProgress((previous) => ({ ...previous, messages: (previous.messages || []).filter((message) => (message.tutorMode || 'learning') !== mode) }))
     tutorConversationRef.current = null
     if (!authUser) return
     startTutorConversation(authUser.id)
@@ -1589,11 +1621,12 @@ function TutorPage({ progress, currentCode, currentLesson, tutorLanguage, isSign
   const [attachedCode, setAttachedCode] = useState(false)
   const [prefillCode, setPrefillCode] = useState('')
   const [tutorMode, setTutorMode] = useState('learning')
-  const messages = progress.messages || []
+  const allMessages = progress.messages || []
+  const messages = allMessages.filter((message) => (message.tutorMode || 'learning') === tutorMode)
   const bottomRef = useRef(null)
   const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant')
   const modeInfo = TUTOR_MODES.find((mode) => mode.id === tutorMode) || TUTOR_MODES[0]
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages.length, pending])
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages.length, pending, tutorMode])
   useEffect(() => {
     if (!prefill?.text) return
     setDraft(prefill.text)
@@ -1625,7 +1658,10 @@ function TutorPage({ progress, currentCode, currentLesson, tutorLanguage, isSign
       relatedLanguage: tutorLanguage,
       skillLevel: progress.skillLevel,
       context: { title: currentLesson.title, topic: currentLesson.topic, objective: currentLesson.objective, recentMistakes, recentAttempts },
-      history: baseMessages.filter((message) => message.role !== 'system' && message.mode !== 'error').slice(-10).map(({ role, content }) => ({ role, content })),
+      history: baseMessages
+        .filter((message) => (message.tutorMode || 'learning') === requestMode && message.role !== 'system' && message.mode !== 'error')
+        .slice(-10)
+        .map(({ role, content }) => ({ role, content })),
     })
     onMessagesChange([...baseMessages, {
       id: crypto.randomUUID(),
@@ -1643,11 +1679,19 @@ function TutorPage({ progress, currentCode, currentLesson, tutorLanguage, isSign
     setPending(false)
   }
 
+  function switchMode(nextMode) {
+    if (nextMode === tutorMode) return
+    setTutorMode(nextMode)
+    setDraft('')
+    setAttachedCode(false)
+    setPrefillCode('')
+  }
+
   async function sendMessage(text = draft) {
     const trimmed = text.trim()
     if (!trimmed || pending) return
     const userMessage = { id: crypto.randomUUID(), role: 'user', content: trimmed, tutorMode, tutorLanguage, createdAt: new Date().toISOString() }
-    const nextMessages = [...messages, userMessage]
+    const nextMessages = [...allMessages, userMessage]
     onMessagesChange(nextMessages)
     setDraft('')
     await requestReply(trimmed, tutorMode, attachedCode ? (prefillCode || currentCode) : '', nextMessages)
@@ -1655,9 +1699,9 @@ function TutorPage({ progress, currentCode, currentLesson, tutorLanguage, isSign
 
   async function retryMessage(message) {
     if (pending) return
-    const without = messages.filter((entry) => entry.id !== message.id)
+    const without = allMessages.filter((entry) => entry.id !== message.id)
     onMessagesChange(without)
-    const previousUser = [...without].reverse().find((entry) => entry.role === 'user')
+    const previousUser = [...messages].reverse().find((entry) => entry.role === 'user' && entry.id !== message.id)
     await requestReply(message.retryText || previousUser?.content || draft, message.tutorMode || tutorMode, message.retryCode ?? '', without)
   }
 
@@ -1672,7 +1716,7 @@ function TutorPage({ progress, currentCode, currentLesson, tutorLanguage, isSign
       ? 'The last reply failed. Try again.'
       : 'Learning mode · no API key needed'
 
-  return <div className="page-content tutor-page"><PageIntro eyebrow="A PATIENT PAIR PROGRAMMER" title="AI tutor" description="Ask about a concept, share an error, or request a small hint." action={<span className={`tutor-mode-badge ${tutorStatus === 'AI unavailable' ? 'tutor-mode-badge-error' : ''}`}><span />{tutorStatus}</span>} /><div className="tutor-layout"><section className="tutor-chat"><div className="chat-header"><div className="tutor-avatar"><Sparkles size={17} /></div><div><strong>Loopwise tutor</strong><span><span className="online-dot" />{tutorSubtitle}</span></div><button className="icon-button" title="New conversation" aria-label="New conversation" onClick={onNewConversation}><Plus size={17} /></button></div><div className="chat-messages">{!messages.length && <div className="chat-welcome"><div className="chat-welcome-icon"><MessageCircle size={21} /></div><span className="eyebrow">LET'S FIGURE IT OUT</span><h2>What are you working on?</h2><p>Pick a mode below: I can teach a concept, explain or fix code you attach, debug an error, give a small hint, or quiz you.</p><div className="suggestion-list"><button onClick={() => sendMessage('Explain how loops work, step by step, with one small example.')}><span><BookOpen size={15} /></span>Teach me a concept<ArrowRight size={14} /></button><button onClick={() => sendMessage('I got an error. Can you help me understand it?')}><span><Bug size={15} /></span>Debug an error<ArrowRight size={14} /></button><button onClick={() => sendMessage('Quiz me on variables with three options.')}><span><ListChecks size={15} /></span>Check my knowledge<ArrowRight size={14} /></button></div></div>}{messages.map((message) => <TutorMessage key={message.id} message={message} displayName={progress.displayName} onRetry={retryMessage} onSendCode={onSendToPlayground} />)}{pending && <div className="chat-message message-assistant"><span className="message-avatar"><Sparkles size={14} /></span><div><div className="message-meta"><strong>Loopwise tutor</strong>{modeInfo && <span className="message-mode">{modeInfo.label}</span>}</div><div className="typing-indicator"><i /><i /><i /></div></div></div>}<div ref={bottomRef} /></div><form className="chat-composer" onSubmit={(event) => { event.preventDefault(); sendMessage() }}><div className="tutor-mode-row" role="group" aria-label="Tutor mode">{TUTOR_MODES.map((mode) => { const ModeIcon = mode.icon; return <button key={mode.id} type="button" className={`tutor-mode-button ${tutorMode === mode.id ? 'tutor-mode-active' : ''}`} onClick={() => setTutorMode(mode.id)}><ModeIcon size={13} />{mode.label}</button> })}</div><textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={modeInfo.placeholder} rows={2} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendMessage() } }} /><div className="composer-tools"><button type="button" className={`editor-action ${attachedCode ? 'attach-active' : ''}`} onClick={() => { setAttachedCode((value) => !value); setPrefillCode('') }}><Code2 size={15} />{attachedCode ? (prefillCode ? 'Mistake code attached' : 'Code attached') : 'Attach code'}</button><span>Enter to send · Shift + Enter for a new line</span><Button variant="dark" type="submit" disabled={!draft.trim() || pending}><Send size={14} />Send</Button></div></form></section><aside className="tutor-context"><span className="eyebrow">LEARNING CONTEXT</span><h2>Made for your pace</h2><p>Your tutor uses your question, lesson, and skill level to keep its guidance approachable.</p><div className="context-row"><span className="context-icon"><GraduationCap size={16} /></span><div><small>Current level</small><strong>{progress.skillLevel}</strong></div></div><div className="context-row"><span className="context-icon"><BookOpen size={16} /></span><div><small>Lessons completed</small><strong>{progress.lessonsCompleted.length}</strong></div></div><div className="context-row"><span className="context-icon"><Code2 size={16} /></span><div><small>Practice attempts</small><strong>{progress.attempts.length}</strong></div></div><div className="context-row"><span className="context-icon"><Bug size={16} /></span><div><small>Unresolved mistakes</small><strong>{(progress.errorHistory || []).filter((row) => !row.resolved).length}</strong></div></div><div className="privacy-note"><LockKeyhole size={15} /><span>{isSignedIn ? 'Conversations are saved to your account and restored on any device.' : 'Sign in to save this conversation across devices.'}</span></div></aside></div></div>
+  return <div className="page-content tutor-page"><PageIntro eyebrow="A PATIENT PAIR PROGRAMMER" title="AI tutor" description="Ask about a concept, share an error, or request a small hint." action={<span className={`tutor-mode-badge ${tutorStatus === 'AI unavailable' ? 'tutor-mode-badge-error' : ''}`}><span />{tutorStatus}</span>} /><div className="tutor-layout"><section className="tutor-chat"><div className="chat-header"><div className="tutor-avatar"><Sparkles size={17} /></div><div><strong>Loopwise tutor</strong><span><span className="online-dot" />{tutorSubtitle}</span></div><button className="icon-button" title="New conversation" aria-label="New conversation" onClick={() => onNewConversation(tutorMode)}><Plus size={17} /></button></div><div className="chat-messages">{!messages.length && <div className="chat-welcome"><div className="chat-welcome-icon"><MessageCircle size={21} /></div><span className="eyebrow">LET'S FIGURE IT OUT</span><h2>What are you working on?</h2><p>Pick a mode below: I can teach a concept, explain or fix code you attach, debug an error, give a small hint, or quiz you.</p><div className="suggestion-list"><button onClick={() => sendMessage('Explain how loops work, step by step, with one small example.')}><span><BookOpen size={15} /></span>Teach me a concept<ArrowRight size={14} /></button><button onClick={() => sendMessage('I got an error. Can you help me understand it?')}><span><Bug size={15} /></span>Debug an error<ArrowRight size={14} /></button><button onClick={() => sendMessage('Quiz me on variables with three options.')}><span><ListChecks size={15} /></span>Check my knowledge<ArrowRight size={14} /></button></div></div>}{messages.map((message) => <TutorMessage key={message.id} message={message} displayName={progress.displayName} onRetry={retryMessage} onSendCode={onSendToPlayground} />)}{pending && <div className="chat-message message-assistant"><span className="message-avatar"><Sparkles size={14} /></span><div><div className="message-meta"><strong>Loopwise tutor</strong>{modeInfo && <span className="message-mode">{modeInfo.label}</span>}</div><div className="typing-indicator"><i /><i /><i /></div></div></div>}<div ref={bottomRef} /></div><form className="chat-composer" onSubmit={(event) => { event.preventDefault(); sendMessage() }}><div className="tutor-mode-row" role="group" aria-label="Tutor mode">{TUTOR_MODES.map((mode) => { const ModeIcon = mode.icon; return <button key={mode.id} type="button" className={`tutor-mode-button ${tutorMode === mode.id ? 'tutor-mode-active' : ''}`} onClick={() => switchMode(mode.id)}><ModeIcon size={13} />{mode.label}</button> })}</div><textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={modeInfo.placeholder} rows={2} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendMessage() } }} /><div className="composer-tools"><button type="button" className={`editor-action ${attachedCode ? 'attach-active' : ''}`} onClick={() => { setAttachedCode((value) => !value); setPrefillCode('') }}><Code2 size={15} />{attachedCode ? (prefillCode ? 'Mistake code attached' : 'Code attached') : 'Attach code'}</button><span>Enter to send · Shift + Enter for a new line</span><Button variant="dark" type="submit" disabled={!draft.trim() || pending}><Send size={14} />Send</Button></div></form></section><aside className="tutor-context"><span className="eyebrow">LEARNING CONTEXT</span><h2>Made for your pace</h2><p>Your tutor uses your question, lesson, and skill level to keep its guidance approachable.</p><div className="context-row"><span className="context-icon"><GraduationCap size={16} /></span><div><small>Current level</small><strong>{progress.skillLevel}</strong></div></div><div className="context-row"><span className="context-icon"><BookOpen size={16} /></span><div><small>Lessons completed</small><strong>{progress.lessonsCompleted.length}</strong></div></div><div className="context-row"><span className="context-icon"><Code2 size={16} /></span><div><small>Practice attempts</small><strong>{progress.attempts.length}</strong></div></div><div className="context-row"><span className="context-icon"><Bug size={16} /></span><div><small>Unresolved mistakes</small><strong>{(progress.errorHistory || []).filter((row) => !row.resolved).length}</strong></div></div><div className="privacy-note"><LockKeyhole size={15} /><span>{isSignedIn ? 'Conversations are saved to your account and restored on any device.' : 'Sign in to save this conversation across devices.'}</span></div></aside></div></div>
 }
 
 function ProgressPage({ progress, lessons, loading = false }) {
@@ -1911,6 +1955,7 @@ function HistoryPage({ progress, lessons = [], loading = false }) {
 function AuthPanel({ authUser, onSignOut }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -1925,8 +1970,13 @@ function AuthPanel({ authUser, onSignOut }) {
       const result = mode === 'signup'
         ? await supabase.auth.signUp({ email, password })
         : await supabase.auth.signInWithPassword({ email, password })
-      if (result.error) setMessage(result.error.message)
-      else setMessage(mode === 'signup' && !result.data.session ? 'Check your email to confirm your new account.' : 'You are signed in.')
+      if (result.error) {
+        setMessage(result.error.message)
+      } else {
+        setPassword('')
+        setShowPassword(false)
+        setMessage(mode === 'signup' && !result.data.session ? 'Check your email to confirm your new account.' : 'You are signed in.')
+      }
     } catch {
       setMessage('Could not reach Supabase. Check your connection and project settings.')
     } finally {
@@ -1934,7 +1984,7 @@ function AuthPanel({ authUser, onSignOut }) {
     }
   }
 
-  return <section className="auth-panel"><div className="settings-section-heading"><span className="settings-section-icon"><LockKeyhole size={16} /></span><div><h2>Account & cloud sync</h2><p>{authUser ? 'Your learning records are linked to your account.' : 'Sign in to sync progress securely with Supabase.'}</p></div></div>{!isCloudConfigured ? <div className="auth-unavailable">Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> to <code>.env.local</code>, then restart the app to enable authentication.</div> : authUser ? <div className="auth-signed-in"><div><span className="online-dot" /><strong>{authUser.email}</strong></div><Button onClick={onSignOut}><LockKeyhole size={14} />Sign out</Button></div> : <form onSubmit={(event) => { event.preventDefault(); authenticate('signin') }}><label className="field-label">Email<input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} /></label><label className="field-label">Password<input type="password" autoComplete="current-password" minLength={8} required value={password} onChange={(event) => setPassword(event.target.value)} /></label><div className="auth-actions"><Button variant="dark" type="submit" disabled={busy}>{busy ? 'Please wait...' : 'Sign in'}</Button><button type="button" className="auth-signup" disabled={busy} onClick={() => authenticate('signup')}>Create account</button></div>{message && <p className="auth-message" role="status">{message}</p>}</form>}</section>
+  return <section className="auth-panel"><div className="settings-section-heading"><span className="settings-section-icon"><LockKeyhole size={16} /></span><div><h2>Account & cloud sync</h2><p>{authUser ? 'Your learning records are linked to your account.' : 'Sign in to sync progress securely with Supabase.'}</p></div></div>{!isCloudConfigured ? <div className="auth-unavailable">Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> to <code>.env.local</code>, then restart the app to enable authentication.</div> : authUser ? <div className="auth-signed-in"><div><span className="online-dot" /><strong>{authUser.email}</strong></div><Button onClick={onSignOut}><LockKeyhole size={14} />Sign out</Button></div> : <form onSubmit={(event) => { event.preventDefault(); authenticate('signin') }}><label className="field-label">Email<input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} /></label><label className="field-label">Password<span className="field-with-icon"><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" minLength={8} required value={password} onChange={(event) => setPassword(event.target.value)} /><button type="button" className="field-icon-button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword((value) => !value)}>{showPassword ? <EyeOff size={15} /> : <Eye size={15} />}</button></span></label><div className="auth-actions"><Button variant="dark" type="submit" disabled={busy}>{busy ? 'Please wait...' : 'Sign in'}</Button><button type="button" className="auth-signup" disabled={busy} onClick={() => authenticate('signup')}>Create account</button></div>{message && <p className="auth-message" role="status">{message}</p>}</form>}</section>
 }
 
 const countryOptions = ['Australia', 'Brazil', 'Canada', 'China', 'France', 'Germany', 'India', 'Indonesia', 'Italy', 'Japan', 'Mexico', 'Netherlands', 'Nigeria', 'Philippines', 'Poland', 'Singapore', 'South Africa', 'South Korea', 'Spain', 'Sweden', 'United Kingdom', 'United States', 'Other']
@@ -2075,6 +2125,15 @@ function PasswordForm({ authUser }) {
   const [visible, setVisible] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const signedIn = Boolean(authUser)
+
+  useEffect(() => {
+    if (signedIn) return
+    setPassword('')
+    setConfirm('')
+    setVisible(false)
+    setMessage('')
+  }, [signedIn])
 
   async function updatePassword(event) {
     event.preventDefault()
@@ -2084,7 +2143,14 @@ function PasswordForm({ authUser }) {
     setBusy(true)
     setMessage('')
     const { error } = await supabase.auth.updateUser({ password })
-    setMessage(error ? error.message : 'Password updated. Use it the next time you sign in.')
+    if (error) {
+      setMessage(error.message)
+    } else {
+      setPassword('')
+      setConfirm('')
+      setVisible(false)
+      setMessage('Password updated. Use it the next time you sign in.')
+    }
     setBusy(false)
   }
 

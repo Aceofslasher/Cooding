@@ -1,6 +1,30 @@
 import { supabase } from './supabase'
 
 const CONVERSATION_TITLE = 'Loopwise tutor'
+const MODE_MAP_LIMIT = 400
+
+function tutorModeStorageKey(userId) {
+  return `loopwise-tutor-modes-v1:${userId || 'guest'}`
+}
+
+export function readTutorModes(userId) {
+  if (!userId) return {}
+  try {
+    const stored = JSON.parse(localStorage.getItem(tutorModeStorageKey(userId)))
+    return stored && typeof stored === 'object' ? stored : {}
+  } catch {
+    return {}
+  }
+}
+
+export function writeTutorModes(userId, modes) {
+  if (!userId) return
+  try {
+    localStorage.setItem(tutorModeStorageKey(userId), JSON.stringify(Object.fromEntries(Object.entries(modes).slice(-MODE_MAP_LIMIT))))
+  } catch {
+    // storage can be unavailable; modes still work for this session
+  }
+}
 
 export async function loadTutorHistory(userId, limit = 80) {
   if (!supabase || !userId) return { conversationId: null, messages: [] }

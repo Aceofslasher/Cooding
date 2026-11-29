@@ -1153,3 +1153,25 @@ export function clearGuestProgress() {
     // storage can be unavailable in private modes; the in-memory state still works
   }
 }
+
+export function streakStorageKey(userId) {
+  return `loopwise-streak-v1:${userId || 'guest'}`
+}
+
+export function readStoredStreak(userId) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(streakStorageKey(userId)))
+    return stored && typeof stored === 'object' ? stored : null
+  } catch {
+    return null
+  }
+}
+
+export function writeStoredStreak(userId, streak) {
+  if (!userId) return
+  try {
+    localStorage.setItem(streakStorageKey(userId), JSON.stringify(streak))
+  } catch {
+    // storage can be unavailable; the streak still works for this session
+  }
+}
