@@ -59,6 +59,23 @@ test('recommendations skip passed exercises and lead with the weakest topic', ()
   assert.match(result.recommendations[0].reason, /HTML lists/i)
 })
 
+test('brings back exercises passed more than a week ago', () => {
+  const progress = {
+    attempts: [{ id: 'a1', exerciseId: 'ex-arrays', topic: 'Arrays', passed: true, score: 100, createdAt: iso(10) }],
+  }
+  const result = buildPersonalization(progress, { lessons: [], exercises, now })
+  const entry = result.recommendations.find((item) => item.exercise.id === 'ex-arrays')
+  assert.ok(entry, 'the stale pass should be recommended again')
+  assert.match(entry.reason, /review/i)
+})
+
+test('boosts practice that matches the most recent lesson topic', () => {
+  const progress = { lessonStartedAt: { loops: iso(0) } }
+  const result = buildPersonalization(progress, { lessons, exercises, now })
+  assert.equal(result.recommendations[0].exercise.id, 'ex-loops')
+  assert.match(result.recommendations[0].reason, /latest lesson/i)
+})
+
 test('personalization totals practice and lesson time', () => {
   const result = buildPersonalization(sampleProgress(), { lessons, exercises })
   assert.equal(result.practiceSeconds, 220)

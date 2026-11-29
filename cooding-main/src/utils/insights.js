@@ -133,30 +133,49 @@ export function buildTopicMastery(progress = {}, lessons = []) {
   return topics
 }
 
+function orderByCourse(lessons) {
+  const courseOrder = new Map()
+  for (const lesson of lessons) {
+    if (!courseOrder.has(lesson.language)) courseOrder.set(lesson.language, courseOrder.size)
+  }
+  return lessons
+    .map((lesson, index) => ({ lesson, index }))
+    .sort((first, second) => (courseOrder.get(first.lesson.language) ?? 0) - (courseOrder.get(second.lesson.language) ?? 0) || first.index - second.index)
+    .map((entry) => entry.lesson)
+}
+
 export function recommendNextLesson(progress = {}, lessons = [], builtInLessons = null) {
-  const pool = (builtInLessons || lessons.filter((lesson) => !lesson.isCustom)).filter(Boolean)
-  if (!pool.length) return null
+  const source = (builtInLessons || lessons.filter((lesson) => !lesson.isCustom)).filter(Boolean)
+  if (!source.length) return null
+  const pool = orderByCourse(source)
   const completed = new Set(progress.lessonsCompleted || [])
   const unfinished = pool.filter((lesson) => !completed.has(lesson.id))
   if (!unfinished.length) return { lesson: pool[0], reason: 'You finished every lesson. Revisit one to keep the ideas fresh.' }
 
+  const prerequisites = buildPrerequisiteMap(pool)
+  const ready = unfinished.filter((lesson) => {
+    const prerequisite = prerequisites.get(lesson.id)
+    return !prerequisite || completed.has(prerequisite.id)
+  })
+  if (!ready.length) return { lesson: unfinished[0], reason: 'This is the earliest unfinished lesson in your path.' }
+
   const mistakes = summarizeMistakes(progress.errorHistory || [])
   for (const entry of mistakes.topics) {
     if (!entry.unresolved) continue
-    const match = unfinished.find((lesson) => lesson.topic && lesson.topic.toLowerCase() === entry.topic.toLowerCase())
+    const match = ready.find((lesson) => lesson.topic && lesson.topic.toLowerCase() === entry.topic.toLowerCase())
     if (match) {
       return {
         lesson: match,
-        reason: `${entry.unresolved} unresolved ${entry.topic} mistake${entry.unresolved === 1 ? '' : 's'} to turn around.`,
+        reason: `${entry.unresolved} open ${entry.topic} mistake${entry.unresolved === 1 ? '' : 's'} — this lesson will help you fix ${entry.unresolved === 1 ? 'it' : 'them'}.`,
       }
     }
   }
 
   const startedAt = progress.lessonStartedAt || {}
-  const started = unfinished
+  const started = ready
     .filter((lesson) => startedAt[lesson.id])
     .sort((first, second) => new Date(startedAt[second.id]) - new Date(startedAt[first.id]))
   if (started.length) return { lesson: started[0], reason: 'You already opened this lesson. Finish what you started.' }
 
-  return { lesson: unfinished[0], reason: 'The next step in your learning path.' }
+  return { lesson: ready[0], reason: 'The next step in your learning path.' }
 }

@@ -70,7 +70,20 @@ test('recommends a lesson that matches an unresolved mistake topic', () => {
     errorHistory: [{ topic: 'Loops', errorMessage: 'off by one', resolved: false, createdAt: at(1) }],
   }, lessons)
   assert.equal(recommendation.lesson.id, 'loops')
-  assert.match(recommendation.reason, /unresolved Loops/)
+  assert.match(recommendation.reason, /Loops mistake/)
+})
+
+test('keeps the next lesson inside the path when a prerequisite is unfinished', () => {
+  const lessons = [
+    { id: 'js-1', topic: 'Variables', language: 'javascript' },
+    { id: 'js-2', topic: 'Loops', language: 'javascript' },
+  ]
+  const recommendation = recommendNextLesson({
+    lessonsCompleted: [],
+    lessonStartedAt: { 'js-2': at(0) },
+    errorHistory: [{ topic: 'Loops', resolved: false, createdAt: at(1) }],
+  }, lessons)
+  assert.equal(recommendation.lesson.id, 'js-1')
 })
 
 test('falls back to started lessons, then the next incomplete lesson', () => {

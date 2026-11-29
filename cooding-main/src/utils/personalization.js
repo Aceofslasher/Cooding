@@ -62,7 +62,30 @@ export function formatDuration(totalSeconds = 0) {
   return rest ? `${hours}h ${rest}m` : `${hours}h`
 }
 
-export function buildPersonalization(progress = {}, { lessons = [], exercises = [] } = {}) {
+const REVIEW_AFTER_DAYS = 7
+const DAY_MS = 86_400_000
+
+function daysSince(iso, now) {
+  const time = new Date(iso).getTime()
+  return Number.isFinite(time) ? Math.floor((now - time) / DAY_MS) : 0
+}
+
+function latestLessonTopic(progress = {}, lessons = []) {
+  const byId = new Map(lessons.filter((lesson) => !lesson.isCustom).map((lesson) => [lesson.id, lesson]))
+  let latest = null
+  const consider = (id, iso) => {
+    const lesson = byId.get(id)
+    if (!lesson || !iso) return
+    const time = new Date(iso).getTime()
+    if (!Number.isFinite(time)) return
+    if (!latest || time > latest.time) latest = { lesson, time }
+  }
+  for (const [id, iso] of Object.entries(progress.lessonCompletedAt || {})) consider(id, iso)
+  for (const [id, iso] of Object.entries(progress.lessonStartedAt || {})) consider(id, iso)
+  return latest?.lesson?.topic ? String(latest.lesson.topic).toLowerCase() : null
+}
+
+export function buildPersonalization(progress = {}, { lessons = [], exercises = [], now = Date.now() } = {}) {
   const attempts = progress.attempts || []
   const outcomes = exerciseOutcomes(progress)
   const passedAttempts = attempts.filter((attempt) => attempt.passed).length
@@ -81,6 +104,7 @@ export function buildPersonalization(progress = {}, { lessons = [], exercises = 
   const improvement = buildImprovement(progress)
 
   const weakness = new Map()
+  const failedTopics = new Map()
   const addSignal = (topic, weight) => {
     if (!topic) return
     const key = String(topic).toLowerCase()
@@ -89,27 +113,41 @@ export function buildPersonalization(progress = {}, { lessons = [], exercises = 
   for (const attempt of attempts) {
     if (attempt.passed) continue
     addSignal(attempt.topic, 1)
+    if (attempt.topic) failedTopics.set(String(attempt.topic).toLowerCase(), (failedTopics.get(String(attempt.topic).toLowerCase()) || 0) + 1)
   }
+  const unresolvedByTopic = new Map(mistakes.topics.map((entry) => [String(entry.topic).toLowerCase(), entry.unresolved]))
   for (const entry of mistakes.topics) addSignal(entry.topic, entry.unresolved * 2)
   for (const entry of mastery) if (entry.status === 'Needs Practice') addSignal(entry.topic, 1)
+  const currentTopic = latestLessonTopic(progress, lessons)
 
   const recommendations = exercises
-    .filter((exercise) => !outcomes.get(exercise.id)?.passed)
     .map((exercise) => {
       const outcome = outcomes.get(exercise.id)
-      const signals = weakness.get(String(exercise.topic).toLowerCase()) || 0
+      const topicKey = String(exercise.topic || '').toLowerCase()
+      const passedDaysAgo = outcome?.passed && outcome.lastAttemptAt ? daysSince(outcome.lastAttemptAt, now) : null
+      const reviewDue = passedDaysAgo !== null && passedDaysAgo >= REVIEW_AFTER_DAYS
+      if (outcome?.passed && !reviewDue) return null
+      const signals = weakness.get(topicKey) || 0
+      const unresolved = unresolvedByTopic.get(topicKey) || 0
+      const missed = failedTopics.get(topicKey) || 0
       const retried = outcome && !outcome.passed ? 1.5 : 0
       const neverTried = outcome ? 0 : 0.4
-      return {
-        exercise,
-        score: signals * 2 + retried + neverTried,
-        reason: signals > 0
-          ? `${signals} recent signal${signals === 1 ? '' : 's'} in ${exercise.topic}`
-          : outcome
-            ? 'You tried this once; a second pass will confirm it'
-            : `A short ${exercise.difficulty.toLowerCase()} exercise in ${exercise.topic}`,
-      }
+      const matchesLesson = currentTopic && topicKey === currentTopic ? 1.2 : 0
+      const review = reviewDue ? 0.8 : 0
+      const reason = unresolved
+        ? `${unresolved} open ${exercise.topic} mistake${unresolved === 1 ? '' : 's'} to fix`
+        : missed
+          ? `You missed ${exercise.topic} recently — one more try will help it stick`
+          : reviewDue
+            ? `You passed this ${passedDaysAgo} days ago — a quick review keeps it fresh`
+            : matchesLesson
+              ? `Matches your latest lesson on ${exercise.topic}`
+              : outcome
+                ? 'You tried this once; a second pass will lock it in'
+                : `A short ${exercise.difficulty.toLowerCase()} exercise in ${exercise.topic}`
+      return { exercise, score: signals * 2 + retried + neverTried + matchesLesson + review, reason }
     })
+    .filter(Boolean)
     .sort((first, second) => second.score - first.score
       || (DIFFICULTY_ORDER[first.exercise.difficulty] ?? 9) - (DIFFICULTY_ORDER[second.exercise.difficulty] ?? 9)
       || first.exercise.title.localeCompare(second.exercise.title))
