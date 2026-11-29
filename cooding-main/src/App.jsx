@@ -8,7 +8,7 @@ import {
   Menu, MessageCircle, Moon, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Search, Send, Settings,
   ShieldCheck, Sparkles, Target, Terminal, Trash2, Upload, UserRound, X,
 } from 'lucide-react'
-import { emptyProgress, lessonQuizzes, lessons, practiceExercises, readProgress } from './data/learningContent'
+import { clearGuestProgress, guestProgressKey, lessonQuizzes, lessons, practiceExercises, readGuestProgress, readProgress } from './data/learningContent'
 import LessonStudio from './components/LessonStudio'
 import { askTutor } from './services/tutorService'
 import { isCloudConfigured, supabase } from './services/supabase'
@@ -93,6 +93,21 @@ function Button({ children, variant = 'secondary', className = '', ...props }) {
   return <button className={`button button-${variant} ${className}`} {...props}>{children}</button>
 }
 
+function mergeCloudProgress(fresh, previous, keepLocal) {
+  return {
+    ...previous,
+    ...fresh,
+    lessonsStarted: [...new Set([...(fresh.lessonsStarted || []), ...previous.lessonsStarted.filter(keepLocal)])],
+    lessonsCompleted: [...new Set([...(fresh.lessonsCompleted || []), ...previous.lessonsCompleted.filter(keepLocal)])],
+    lessonStartedAt: { ...previous.lessonStartedAt, ...fresh.lessonStartedAt },
+    lessonCompletedAt: { ...previous.lessonCompletedAt, ...fresh.lessonCompletedAt },
+    lessonTimeSpent: { ...previous.lessonTimeSpent, ...fresh.lessonTimeSpent },
+    attempts: [...(fresh.attempts || []), ...previous.attempts.filter((attempt) => keepLocal(attempt.lessonId))],
+    quizAttempts: [...(fresh.quizAttempts || []), ...previous.quizAttempts.filter((quiz) => keepLocal(quiz.lessonId))],
+    errorHistory: fresh.errorHistory || [],
+  }
+}
+
 
 function App() {
   const [progress, setProgress] = useState(readProgress)
@@ -115,6 +130,7 @@ function App() {
   const [playgroundSeed, setPlaygroundSeed] = useState(null)
   const [tutorPrefill, setTutorPrefill] = useState(null)
   const [cloudLoading, setCloudLoading] = useState(false)
+  const [authReady, setAuthReady] = useState(!supabase)
   const tutorConversationRef = useRef(null)
   const tutorConversationPromise = useRef(null)
   const savedMessageIds = useRef(new Set())
@@ -136,9 +152,13 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!authUser) return
-    localStorage.setItem('codementor-progress', JSON.stringify(progress))
-  }, [authUser, progress])
+    if (!authReady) return
+    try {
+      localStorage.setItem(authUser ? 'codementor-progress' : guestProgressKey, JSON.stringify(progress))
+    } catch {
+      // storage full or blocked; progress still lives in memory for this session
+    }
+  }, [authReady, authUser, progress])
 
   useEffect(() => {
     if (!supabase) return undefined
@@ -146,13 +166,16 @@ function App() {
     const applySession = (session) => {
       const user = session?.user ?? null
       setAuthUser(user)
+      setAuthReady(true)
       if (!user) {
-        setProgress(emptyProgress)
+        setProgress(readGuestProgress())
         localStorage.removeItem('codementor-progress')
       }
     }
     supabase.auth.getSession().then(({ data }) => {
       if (active) applySession(data.session)
+    }).catch(() => {
+      if (active) setAuthReady(true)
     })
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       applySession(session)
@@ -169,21 +192,35 @@ function App() {
       return undefined
     }
     let active = true
+    const userId = authUser.id
+    const guest = readGuestProgress()
     setCloudLoading(true)
-    loadCloudProgress(authUser.id).then((cloudProgress) => {
+    loadCloudProgress(userId).then((cloudProgress) => {
       if (!active) return
       const customIds = new Set(customLessons.map((lesson) => lesson.id))
-      setProgress((previous) => ({
-        ...previous,
-        ...cloudProgress,
-        lessonsStarted: [...new Set([...(cloudProgress.lessonsStarted || []), ...previous.lessonsStarted.filter((id) => customIds.has(id))])],
-        lessonsCompleted: [...new Set([...(cloudProgress.lessonsCompleted || []), ...previous.lessonsCompleted.filter((id) => customIds.has(id))])],
-        lessonStartedAt: { ...previous.lessonStartedAt, ...cloudProgress.lessonStartedAt },
-        lessonCompletedAt: { ...previous.lessonCompletedAt, ...cloudProgress.lessonCompletedAt },
-        lessonTimeSpent: { ...previous.lessonTimeSpent, ...cloudProgress.lessonTimeSpent },
-        errorHistory: cloudProgress.errorHistory || [],
-        attempts: [...(cloudProgress.attempts || []), ...previous.attempts.filter((attempt) => customIds.has(attempt.lessonId))],
-      }))
+      setProgress((previous) => mergeCloudProgress(cloudProgress, previous, () => true))
+      const pendingStarted = guest.lessonsStarted.filter((id) => !customIds.has(id) && !guest.lessonsCompleted.includes(id))
+      const pendingCompleted = guest.lessonsCompleted.filter((id) => !customIds.has(id))
+      const pendingAttempts = guest.attempts.filter((attempt) => !customIds.has(attempt.lessonId))
+      const pendingQuizzes = guest.quizAttempts.filter((quiz) => !customIds.has(quiz.lessonId))
+      if (!pendingStarted.length && !pendingCompleted.length && !pendingAttempts.length && !pendingQuizzes.length) {
+        clearGuestProgress()
+        return
+      }
+      Promise.all([
+        ...pendingStarted.map((id) => saveCloudLessonProgress(userId, id, 'started')),
+        ...pendingCompleted.map((id) => saveCloudLessonProgress(userId, id, 'completed', guest.lessonTimeSpent?.[id] || 0)),
+        ...pendingAttempts.map((attempt) => saveCloudAttempt(userId, attempt)),
+        ...pendingQuizzes.map((quiz) => saveCloudQuizAttempt(userId, quiz)),
+      ]).then(() => {
+        clearGuestProgress()
+        return loadCloudProgress(userId)
+      }).then((fresh) => {
+        if (!active || !fresh) return
+        setProgress((previous) => mergeCloudProgress(fresh, previous, (id) => customIds.has(id)))
+      }).catch((error) => {
+        if (active) setToast(error instanceof Error ? `Device progress will sync next time you sign in: ${error.message}` : 'Device progress will sync next time you sign in')
+      })
     }).catch((error) => {
       if (active) setToast(error instanceof Error ? `Could not load cloud progress: ${error.message}` : 'Could not load cloud progress')
     }).finally(() => {
@@ -441,7 +478,7 @@ function App() {
         <div className="sidebar-bottom">
           <StreakCard progress={progress} authUser={authUser} onOpenSettings={() => changePage('settings')} />
           <button className={`nav-link ${page === 'settings' ? 'nav-link-active' : ''}`} onClick={() => changePage('settings')}><Settings size={17} /><span>Profile & settings</span></button>
-          {authUser && <button className="nav-link signout-link" onClick={() => supabase.auth.signOut().then(() => setToast('Signed out. Progress is only saved while signed in.'))}><LockKeyhole size={16} /><span>Sign out</span></button>}
+          {authUser && <button className="nav-link signout-link" onClick={() => supabase.auth.signOut().then(() => setToast('Signed out. Progress is now saved on this device.'))}><LockKeyhole size={16} /><span>Sign out</span></button>}
           <button className="profile-row" onClick={() => changePage('settings')}>
             <span className="avatar">{progress.avatar ? <img src={progress.avatar} alt="" /> : (progress.displayName || 'L').slice(0, 1).toUpperCase()}</span>
             <span className="profile-copy"><strong>{progress.displayName || 'Learner'}</strong><small>{progressView.skillLevel} learner</small></span>
@@ -457,7 +494,7 @@ function App() {
             <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{activeTitle}</strong></div>
           </div>
           <div className="topbar-actions">
-            <span className={`storage-badge ${authUser ? 'storage-cloud' : ''}`}><span />{authUser ? 'Cloud sync active' : isCloudConfigured ? 'Sign in for cloud sync' : 'Saved on this device'}</span>
+            <span className={`storage-badge ${authUser ? 'storage-cloud' : ''}`}><span />{authUser ? 'Cloud sync active' : isCloudConfigured ? 'Saved on this device · sign in to sync' : 'Saved on this device'}</span>
             <button className="icon-button theme-button" aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'} onClick={() => setDarkMode((value) => !value)}>{darkMode ? <Sparkles size={17} /> : <Moon size={17} />}</button>
             <button className="help-button" onClick={() => changePage('tutor')}><CircleHelp size={16} /><span>Help</span></button>
           </div>
@@ -2021,7 +2058,7 @@ function SettingsPage({ progress, authUser, onSignOut, onSave }) {
           <span className="eyebrow">ACCOUNT</span>
           <div className="settings-account"><span className="avatar avatar-large">{form.avatar ? <img src={form.avatar} alt="" /> : (form.firstName || 'L').slice(0, 1).toUpperCase()}</span><div><strong>{[form.firstName, form.lastName].filter(Boolean).join(' ') || 'Learner'}</strong><span>{authUser?.email || 'Not signed in'}</span></div></div>
           <h2>{authUser ? 'Your cloud account is active' : isCloudConfigured ? 'Sign in to sync' : 'Local learning mode'}</h2>
-          <p>{authUser ? 'Progress, attempts, and custom lessons sync with your private account.' : isCloudConfigured ? 'Sign in to save progress and share custom lessons with other learners.' : 'Progress is only saved while you are signed in. Add Supabase keys to enable accounts.'}</p>
+          <p>{authUser ? 'Progress, attempts, and custom lessons sync with your private account.' : isCloudConfigured ? 'Progress is saved in this browser. Sign in to sync it across devices and share custom lessons with other learners.' : 'Progress is saved in this browser. Add Supabase keys to enable accounts and syncing.'}</p>
           <div className="connection-status"><span className={authUser ? 'connected-dot' : ''} />{authUser ? 'Signed in and syncing' : isCloudConfigured ? 'Not signed in' : 'No cloud credentials detected'}</div>
           {authUser && <Button onClick={onSignOut}><LockKeyhole size={14} />Sign out</Button>}
           <div className="privacy-note"><LockKeyhole size={15} /><span>Never put a Supabase service-role key or AI provider key in browser environment variables.</span></div>

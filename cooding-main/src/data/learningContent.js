@@ -1134,3 +1134,22 @@ export function readProgress() {
     return emptyProgress
   }
 }
+
+export const guestProgressKey = 'codementor-guest-progress'
+
+export function readGuestProgress() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(guestProgressKey))
+    return { ...emptyProgress, ...stored }
+  } catch {
+    return emptyProgress
+  }
+}
+
+export function clearGuestProgress() {
+  try {
+    localStorage.removeItem(guestProgressKey)
+  } catch {
+    // storage can be unavailable in private modes; the in-memory state still works
+  }
+}
