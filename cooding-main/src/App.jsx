@@ -14,6 +14,7 @@ import { askTutor } from './services/tutorService'
 import { isCloudConfigured, supabase } from './services/supabase'
 import { loadCloudProgress, saveCloudAttempt, saveCloudLessonProgress, saveCloudProfile, saveCloudQuizAttempt } from './services/progressService'
 import { loadTutorHistory, readTutorModes, saveTutorMessage, startTutorConversation, writeTutorModes } from './services/tutorHistory'
+import { runPython } from './services/pythonRunner'
 import { deletePlaygroundProject, listPlaygroundProjects, loadPlaygroundProject, savePlaygroundProject } from './services/playgroundService'
 import { deleteSharedCustomLesson, loadSharedCustomLessons, publishCustomLessons } from './services/customLessonService'
 import { readCustomLessons, saveCustomLessons } from './services/lessonLibrary'
@@ -22,7 +23,7 @@ import { evaluateTestCases, passedAllTests } from './utils/evaluation'
 import { mergeErrorHistory } from './utils/attempts.js'
 import { deriveSkillLevel, skillLevelPlan } from './utils/skill'
 import { PLAYGROUND_AI_NOTE, playgroundFilePayload, resolvePlaygroundFile, splitAssistantReply } from './utils/playground'
-import { createPlaygroundFile, deletePlaygroundFile, duplicatePlaygroundFile, normalizePlaygroundFiles, parsePlayground, playgroundNameTaken, playgroundStorageKey, renamePlaygroundFile, sanitizeFileName, serializePlayground, updatePlaygroundFile } from './utils/playgroundFiles'
+import { createPlaygroundFile, deletePlaygroundFile, duplicatePlaygroundFile, normalizePlaygroundFiles, parsePlayground, playgroundNameTaken, playgroundStorageKey, renamePlaygroundFile, sanitizeFileName, serializePlayground, starterContentFor, updatePlaygroundFile } from './utils/playgroundFiles'
 import { buildZip, zipFileName } from './utils/zip'
 import { buildPersonalization, formatDuration } from './utils/personalization'
 import { parseInline, parseTutorLines, parseTutorMarkdown, runnableTutorLanguage } from './utils/tutorMarkdown'
@@ -146,7 +147,7 @@ function App() {
   const tutorConversationRef = useRef(null)
   const tutorConversationPromise = useRef(null)
   const savedMessageIds = useRef(new Set())
-  const tutorLanguage = currentLesson?.language === 'html' ? 'html' : 'javascript'
+  const tutorLanguage = ['html', 'python'].includes(currentLesson?.language) ? currentLesson.language : 'javascript'
   const localCustomIds = new Set(customLessons.map((lesson) => lesson.id))
   const builtInIds = new Set(lessons.map((lesson) => lesson.id))
   const communityLessons = sharedLessons.filter((lesson) => !localCustomIds.has(lesson.id) && !builtInIds.has(lesson.id))
@@ -662,6 +663,13 @@ const courseCatalog = [
     description: 'Build real pages with headings, links, lists, forms, and semantic structure. Every lesson links to W3Schools.',
     icon: FileCode2,
   },
+  {
+    id: 'python',
+    name: 'Python',
+    title: 'Python, from the ground up',
+    description: 'Learn Python from printing your first line to classes, generators, and small projects. Runs safely in your browser with Pyodide.',
+    icon: Terminal,
+  },
 ]
 
 function LearningPath({ progress, lessons, authUser, onOpenLesson }) {
@@ -709,11 +717,11 @@ function LearningPath({ progress, lessons, authUser, onOpenLesson }) {
   const visibleMastery = showAllMastery ? mastery : mastery.slice(0, 8)
   const filtersActive = language !== 'All languages' || level !== 'All levels' || topic !== 'All topics' || status !== 'All statuses' || Boolean(query.trim())
   return <div className="page-content">
-    <PageIntro eyebrow="THE CURRICULUM" title="Learning path" description={`${totalBuiltIn} built-in lessons across JavaScript and HTML, plus your own custom and shared lessons.`} action={<div className="learning-count"><BookOpen size={15} />{progress.lessonsCompleted.length} / {lessons.length} complete</div>} />
+    <PageIntro eyebrow="THE CURRICULUM" title="Learning path" description={`${totalBuiltIn} built-in lessons across JavaScript, HTML, and Python, plus your own custom and shared lessons.`} action={<div className="learning-count"><BookOpen size={15} />{progress.lessonsCompleted.length} / {lessons.length} complete</div>} />
     <div className="filter-row filter-row-path">
       <label className="search-wrap"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search title, topic, or goal" aria-label="Search lessons" /></label>
       <div className="filter-controls">
-        <label className="select-wrap"><span className="sr-only">Programming language</span><select value={language} onChange={(event) => setLanguage(event.target.value)}><option>All languages</option><option value="javascript">JavaScript</option><option value="html">HTML</option><option>Custom lessons</option></select><ChevronDown size={14} /></label>
+        <label className="select-wrap"><span className="sr-only">Programming language</span><select value={language} onChange={(event) => setLanguage(event.target.value)}><option>All languages</option><option value="javascript">JavaScript</option><option value="html">HTML</option><option value="python">Python</option><option>Custom lessons</option></select><ChevronDown size={14} /></label>
         <label className="select-wrap"><span className="sr-only">Difficulty</span><select value={level} onChange={(event) => setLevel(event.target.value)}><option>All levels</option><option>Beginner</option><option>Intermediate</option><option>Advanced</option></select><ChevronDown size={14} /></label>
         <label className="select-wrap"><span className="sr-only">Topic</span><select value={topic} onChange={(event) => setTopic(event.target.value)}><option>All topics</option>{topicOptions.map((item) => <option key={item}>{item}</option>)}</select><ChevronDown size={14} /></label>
         <label className="select-wrap"><span className="sr-only">Completion status</span><select value={status} onChange={(event) => setStatus(event.target.value)}><option>All statuses</option><option>Not started</option><option>In progress</option><option>Completed</option></select><ChevronDown size={14} /></label>
@@ -765,7 +773,7 @@ function LessonWorkspace({ lesson, lessons, progress, authUser, onCodeChange, on
   const courseIndex = courseLessons.findIndex((item) => item.id === lesson.id)
   const prerequisite = courseIndex > 0 ? courseLessons[courseIndex - 1] : null
   const prerequisiteOpen = Boolean(prerequisite && !progress.lessonsCompleted.includes(prerequisite.id))
-  const referenceUrl = lesson.referenceUrl || (lesson.language === 'html' ? 'https://www.w3schools.com/html/' : 'https://www.w3schools.com/js/')
+  const referenceUrl = lesson.referenceUrl || (lesson.language === 'html' ? 'https://www.w3schools.com/html/' : lesson.language === 'python' ? 'https://www.w3schools.com/python/' : 'https://www.w3schools.com/js/')
   useEffect(() => {
     if (complete || !activities.ready || completionRequested.current) return
     completionRequested.current = true
@@ -795,7 +803,7 @@ function LessonWorkspace({ lesson, lessons, progress, authUser, onCodeChange, on
       </div>
       <span className="activity-note">{nextStep}</span>
     </section>
-    <div className="workspace-grid"><section className="lesson-instructions"><div className="workspace-section-title"><span className="step-number">01</span><div><span className="eyebrow">THE IDEA</span><h2>What you will learn</h2></div></div><p className="lesson-explanation">{lesson.explanation}</p><div className="objective-box"><div className="objective-icon"><Target size={17} /></div><div><span>YOUR OBJECTIVE</span><strong>{lesson.objective}</strong></div></div><a className="reference-link" href={referenceUrl} target="_blank" rel="noreferrer">Read the W3Schools reference<ArrowUpRight size={14} /></a><div className="instruction-divider" /><div className="workspace-section-title compact-title"><span className="step-number">02</span><div><span className="eyebrow">YOUR TURN</span><h2>Try it yourself</h2></div></div><p className="exercise-prompt">Update the starter code so it produces the expected result. Run it to check your output.</p><div className="expected-output"><span>EXPECTED OUTPUT</span><code>{lesson.expectedOutput.split('\n').map((line, index) => <span key={index}>{line}</span>)}</code></div><button className="example-toggle" onClick={() => setShowExample((value) => !value)}><Lightbulb size={15} />{showExample ? 'Hide example' : 'Show example'}<ChevronDown className={showExample ? 'rotate-icon' : ''} size={14} /></button>{showExample && <pre className="example-code">{lesson.example}</pre>}</section>
+    <div className="workspace-grid"><section className="lesson-instructions"><div className="workspace-section-title"><span className="step-number">01</span><div><span className="eyebrow">THE IDEA</span><h2>What you will learn</h2></div></div><p className="lesson-explanation">{lesson.explanation}</p><div className="objective-box"><div className="objective-icon"><Target size={17} /></div><div><span>YOUR OBJECTIVE</span><strong>{lesson.objective}</strong></div></div>{lesson.syntax && <div className="lesson-syntax"><span>SYNTAX</span><pre>{lesson.syntax}</pre></div>}<a className="reference-link" href={referenceUrl} target="_blank" rel="noreferrer">Read the W3Schools reference<ArrowUpRight size={14} /></a><div className="instruction-divider" /><div className="workspace-section-title compact-title"><span className="step-number">02</span><div><span className="eyebrow">YOUR TURN</span><h2>Try it yourself</h2></div></div><p className="exercise-prompt">Update the starter code so it produces the expected result. Run it to check your output.</p><div className="expected-output"><span>EXPECTED OUTPUT</span><code>{lesson.expectedOutput.split('\n').map((line, index) => <span key={index}>{line}</span>)}</code></div><button className="example-toggle" onClick={() => setShowExample((value) => !value)}><Lightbulb size={15} />{showExample ? 'Hide example' : 'Show example'}<ChevronDown className={showExample ? 'rotate-icon' : ''} size={14} /></button>{showExample && <pre className="example-code">{lesson.example}</pre>}{lesson.commonMistakes?.length > 0 && <div className="common-mistakes"><span className="eyebrow">COMMON MISTAKES</span><ul>{lesson.commonMistakes.map((mistake, index) => <li key={index}>{mistake}</li>)}</ul></div>}</section>
       <EditorWorkspace key={lesson.id} starterCode={lesson.starterCode} language={lesson.language} expectedOutput={lesson.expectedOutput} title={lesson.title} topic={lesson.topic} onCodeChange={onCodeChange} onRecordAttempt={onRecordAttempt} hint={lesson.hint} context={lesson} lessons={lessons} isSignedIn={Boolean(authUser)} skillLevel={progress.skillLevel} onPrevious={onPrevious} onNext={onNext} lessonId={lesson.id} testCases={lesson.testCases || []} attempts={progress.attempts.filter((attempt) => attempt.lessonId === lesson.id)} />
     </div>
     <QuizCheck lesson={lesson} quiz={quiz} alreadyPassed={activities.quizPassed} onRecordQuiz={onRecordQuiz} />
@@ -810,7 +818,8 @@ function QuizCheck({ lesson, quiz = null, alreadyPassed = false, onRecordQuiz })
   function checkAnswer() {
     if (selected === null) return
     const correct = selected === activeQuiz.answer
-    setResult(correct ? 'Correct. You can explain this idea now.' : 'Not quite. Revisit the explanation and try another answer.')
+    const message = correct ? 'Correct. You can explain this idea now.' : 'Not quite. Revisit the explanation and try another answer.'
+    setResult(activeQuiz.explanation ? `${message} ${activeQuiz.explanation}` : message)
     onRecordQuiz({ lessonId: lesson.id, score: correct ? 1 : 0, totalQuestions: 1 })
   }
   return <section className="quiz-panel"><div className="quiz-heading"><span className="quiz-icon"><ListChecks size={17} /></span><div><span className="eyebrow">QUICK KNOWLEDGE CHECK</span><h2>Pause and check your understanding</h2></div>{alreadyPassed && <span className="quiz-passed-note"><Check size={13} />Passed</span>}</div><p>{activeQuiz.question}</p><div className="quiz-options">{activeQuiz.choices.map((choice, index) => <label className={`quiz-option ${selected === index ? 'quiz-option-selected' : ''}`} key={choice}><input type="radio" name={`quiz-${lesson.id}`} checked={selected === index} onChange={() => { setSelected(index); setResult('') }} /><span>{choice}</span></label>)}</div><div className="quiz-footer"><span className={result.startsWith('Correct') ? 'quiz-result quiz-result-correct' : 'quiz-result'}>{result}</span><Button onClick={checkAnswer} disabled={selected === null}>Check answer<ArrowRight size={14} /></Button></div></section>
@@ -872,9 +881,10 @@ function Playground({ onCodeChange, isSignedIn, authUser = null, skillLevel = 'B
 
   useEffect(() => {
     if (!seed?.code) return
-    const language = seed.language === 'html' || seed.language === 'css' ? seed.language : 'javascript'
-    const extension = language === 'html' ? 'html' : language === 'css' ? 'css' : 'js'
-    const proposed = seed.fileName && /\.(html|css|js)$/i.test(seed.fileName) ? sanitizeFileName(seed.fileName) : `tutor-snippet.${extension}`
+    const rawLanguage = seed.language === 'py' ? 'python' : seed.language
+    const language = ['html', 'css', 'python'].includes(rawLanguage) ? rawLanguage : 'javascript'
+    const extension = language === 'html' ? 'html' : language === 'css' ? 'css' : language === 'python' ? 'py' : 'js'
+    const proposed = seed.fileName && /\.(html|css|js|py)$/i.test(seed.fileName) ? sanitizeFileName(seed.fileName) : `tutor-snippet.${extension}`
     const existingName = files.find((file) => file.name.toLowerCase() === proposed.toLowerCase())?.name
     const target = existingName || proposed
     setFiles((current) => (existingName
@@ -882,7 +892,7 @@ function Playground({ onCodeChange, isSignedIn, authUser = null, skillLevel = 'B
       : createPlaygroundFile(current, proposed, seed.code)))
     setOpenTabs((tabs) => (tabs.includes(target) ? tabs : [...tabs, target]))
     setActiveName(target)
-    setSeedNote(`The tutor's code was added to ${target}. Review it, then run the page.`)
+    setSeedNote(`The tutor's code was added to ${target}. Review it, then press Run Code.`)
     onSeedHandled?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed?.id])
@@ -912,12 +922,39 @@ function Playground({ onCodeChange, isSignedIn, authUser = null, skillLevel = 'B
     setFiles((current) => updatePlaygroundFile(current, activeName, value ?? ''))
   }
 
+  async function executePythonFile() {
+    setOutput('Starting Python...')
+    const result = await runPython(activeFile.content, {
+      onStatus: (status) => {
+        if (status === 'loading') setOutput('Downloading the Python runtime... the first run can take a few seconds.')
+      },
+    })
+    receiveRun(result)
+  }
+
   function runCode() {
     setActiveOutputTab('console')
     setOutput('')
     setRunStatus('running')
     setSeedNote('')
+    if (activeFile.language === 'python') {
+      executePythonFile()
+      return
+    }
     setRunId((value) => value + 1)
+  }
+
+  function resetActiveCode() {
+    if (!window.confirm(`Reset ${activeName} to its starter code? Your edits in this file will be replaced.`)) return
+    setFiles((current) => updatePlaygroundFile(current, activeName, starterContentFor(activeName, activeFile.language)))
+    setOutput('')
+    setRunStatus('idle')
+    notify(`${activeName} reset to its starter code.`)
+  }
+
+  function clearConsole() {
+    setOutput('')
+    setRunStatus('idle')
   }
 
   function receiveRun(result) {
@@ -939,7 +976,7 @@ function Playground({ onCodeChange, isSignedIn, authUser = null, skillLevel = 'B
   }
 
   function newFile() {
-    const raw = window.prompt('New file name (.html, .css, or .js)', 'page.html')
+    const raw = window.prompt('New file name (.html, .css, .js, or .py)', 'page.html')
     if (!raw) return
     const name = sanitizeFileName(raw)
     if (playgroundNameTaken(files, name)) { notify('That file name is already used in this project.'); return }
@@ -1102,11 +1139,11 @@ function Playground({ onCodeChange, isSignedIn, authUser = null, skillLevel = 'B
     setChat((current) => current.map((message) => message.id === messageId ? { ...message, applied: [...(message.applied || []), index] } : message))
   }
 
-  const fileIcon = (file) => file.language === 'html' ? <FileCode2 size={14} /> : file.language === 'css' ? <FileText size={14} /> : <Braces size={14} />
-  const activeIcon = activeFile.language === 'html' ? 'HTML' : activeFile.language === 'css' ? 'CSS' : 'JS'
+  const fileIcon = (file) => file.language === 'html' ? <FileCode2 size={14} /> : file.language === 'css' ? <FileText size={14} /> : file.language === 'python' ? <Terminal size={14} /> : <Braces size={14} />
+  const activeIcon = activeFile.language === 'html' ? 'HTML' : activeFile.language === 'css' ? 'CSS' : activeFile.language === 'python' ? 'PY' : 'JS'
 
   return <div className="page-content workspace-page">
-    <PageIntro eyebrow="A SPACE TO EXPERIMENT" title="Playground" description="A small multi-file workspace: edit HTML, CSS, and JavaScript, run the page, and keep projects." />
+    <PageIntro eyebrow="A SPACE TO EXPERIMENT" title="Playground" description="A small multi-file workspace: edit HTML, CSS, JavaScript, and Python, run your code, and keep projects." />
     {seedNote && <div className="pg-seed-note"><Sparkles size={14} /><span>{seedNote}</span><button type="button" className="text-link" onClick={() => setSeedNote('')}>Dismiss</button></div>}
     <div className="playground-workbench">
       <aside className="file-explorer">
@@ -1152,16 +1189,18 @@ function Playground({ onCodeChange, isSignedIn, authUser = null, skillLevel = 'B
             <button className="editor-tool editor-tool-text" title="Format document" onClick={() => editorAction('editor.action.formatDocument')}>Format</button>
             <button className="editor-tool editor-tool-text" title="Find and replace" onClick={() => editorAction('actions.find')}>Find</button>
             <button className="editor-tool" title={fullscreen ? 'Exit fullscreen' : 'Fullscreen editor'} aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen editor'} onClick={() => setFullscreen((value) => !value)}>{fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
+            <button className="editor-tool editor-tool-text" title="Clear the console" onClick={clearConsole}>Clear console</button>
+            <button className="editor-tool editor-tool-text" title="Reset this file to its starter code" onClick={resetActiveCode}>Reset code</button>
             <Button variant="run" onClick={runCode} disabled={runStatus === 'running'}><Play size={14} fill="currentColor" />Run Code</Button>
           </div>
         </div>
         <div className="monaco-wrap"><Editor path={activeFile.name} height={fullscreen ? '44vh' : '380px'} language={activeFile.language} theme="vs-dark" value={activeFile.content} onChange={updateCode} onMount={(editor) => { editorRef.current = editor }} options={{ minimap: { enabled: false }, fontSize: 13, lineHeight: 22, padding: { top: 16, bottom: 12 }, scrollBeyondLastLine: false, wordWrap: 'on', automaticLayout: true, fontFamily: '"IBM Plex Mono", Consolas, monospace', lineNumbersMinChars: 3, renderLineHighlight: 'gutter', scrollbar: { verticalScrollbarSize: 7, horizontalScrollbarSize: 7 }, suggestOnTriggerCharacters: true }} /></div>
         <div className="pg-preview-wrap">
-          <div className="pg-preview-head"><span><Eye size={13} />LIVE PREVIEW</span><span className="pg-preview-hint">Isolated frame · no network</span></div>
+          <div className="pg-preview-head"><span><Eye size={13} />LIVE PREVIEW</span><span className="pg-preview-hint">{activeFile.language === 'python' ? 'Python output appears in the console' : 'Isolated frame · no network'}</span></div>
           {runId ? <CodeRunner key={runId} code={buildPreviewDocument(files)} language="html" runId={runId} onComplete={receiveRun} /> : <div className="pg-preview-empty"><Eye size={17} /><span>Press Run Code to render your page here. Scripts stay inside an isolated frame.</span></div>}
         </div>
-        <div className="output-panel"><div className="output-header"><div className="output-tabs"><button className={activeOutputTab === 'console' ? 'output-tab-active' : ''} onClick={() => setActiveOutputTab('console')}><Terminal size={14} />Console</button><button className={activeOutputTab === 'chat' ? 'output-tab-active' : ''} onClick={() => setActiveOutputTab('chat')}><Sparkles size={14} />AI chat</button></div><span className={`execution-status execution-${runStatus}`}>{runStatus === 'running' ? 'Running' : runStatus === 'success' ? 'Preview rendered' : runStatus === 'error' ? 'Error' : 'Ready'}</span></div>
-          {activeOutputTab === 'console' ? <pre className={`output-content ${runStatus === 'error' ? 'output-error' : ''}`}>{output || 'Run your code to preview the page and see its visible text and errors.'}</pre> : <div className="pg-chat">
+        <div className="output-panel"><div className="output-header"><div className="output-tabs"><button className={activeOutputTab === 'console' ? 'output-tab-active' : ''} onClick={() => setActiveOutputTab('console')}><Terminal size={14} />Console</button><button className={activeOutputTab === 'chat' ? 'output-tab-active' : ''} onClick={() => setActiveOutputTab('chat')}><Sparkles size={14} />AI chat</button></div><span className={`execution-status execution-${runStatus}`}>{runStatus === 'running' ? 'Running' : runStatus === 'success' ? (activeFile.language === 'python' ? 'Finished' : 'Preview rendered') : runStatus === 'error' ? 'Error' : 'Ready'}</span></div>
+          {activeOutputTab === 'console' ? <pre className={`output-content ${runStatus === 'error' ? 'output-error' : ''}`}>{output || (activeFile.language === 'python' ? 'Run your code to see its output here.' : 'Run your code to preview the page and see its visible text and errors.')}</pre> : <div className="pg-chat">
             <div className="pg-chat-log">
               {!chat.length && <div className="pg-chat-empty"><strong>Ask the tutor to explain, debug, or write code.</strong><span>Try “Add a button that changes the heading color” or “Why is my paragraph not showing?”. Code changes arrive with an Apply button.</span><div className="pg-suggestions"><button type="button" onClick={() => sendToTutor('Add a contact form with a name, email, and submit button, and style it.')}>Add a form</button><button type="button" onClick={() => sendToTutor('Explain what script.js currently does in simple terms.')}>Explain my code</button></div></div>}
               {chat.map((message) => <PlaygroundMessage key={message.id} message={message} files={files} onApply={applyBlock} />)}
@@ -1257,7 +1296,7 @@ function loadPlaygroundState(userId) {
   }
 }
 
-function EditorWorkspace({ starterCode, language, expectedOutput, title, topic, onCodeChange, onRecordAttempt, hint, context, lessons = [], onPrevious, onNext, isSignedIn = false, skillLevel = 'Beginner', exerciseId = null, lessonId = null, testCases = [], attempts = [] }) {
+function EditorWorkspace({ starterCode, language, expectedOutput, title, topic, onCodeChange, onRecordAttempt, hint, context, lessons = [], onPrevious, onNext, isSignedIn = false, skillLevel = 'Beginner', exerciseId = null, lessonId = null, testCases = [], attempts = [], explanation = '', solution = '', solutionExplanation = '' }) {
   const [code, setCode] = useState(starterCode)
   const [runId, setRunId] = useState(0)
   const [output, setOutput] = useState('')
@@ -1270,6 +1309,7 @@ function EditorWorkspace({ starterCode, language, expectedOutput, title, topic, 
   const [testResults, setTestResults] = useState(null)
   const [showSubmissions, setShowSubmissions] = useState(false)
   const pendingSubmit = useRef(false)
+  const pythonRunRef = useRef(0)
   const startedAt = useRef(Date.now())
   const testDefinitions = testCases.length
     ? testCases
@@ -1284,7 +1324,23 @@ function EditorWorkspace({ starterCode, language, expectedOutput, title, topic, 
     setOutput('')
     setRunStatus('running')
     setExecutionStatus('running')
+    if (language === 'python') {
+      executePython()
+      return
+    }
     setRunId((value) => value + 1)
+  }
+
+  async function executePython() {
+    const token = ++pythonRunRef.current
+    setOutput('Starting Python...')
+    const result = await runPython(code, {
+      onStatus: (status) => {
+        if (status === 'loading') setOutput('Downloading the Python runtime... the first run can take a few seconds.')
+      },
+    })
+    if (token !== pythonRunRef.current) return
+    receiveRun(result)
   }
 
   function receiveRun(result) {
@@ -1325,11 +1381,14 @@ function EditorWorkspace({ starterCode, language, expectedOutput, title, topic, 
       durationSeconds: Math.max(1, Math.round((Date.now() - startedAt.current) / 1000)),
       hintsUsed,
     })
+    const solutionBlock = solution
+      ? ['Here is one clean way to solve it:', '', '```' + (language === 'python' ? 'python' : language), solution, '```', '', solutionExplanation].join('\n')
+      : ''
     setFeedback(passed
-      ? `All ${results.length} check${results.length === 1 ? '' : 's'} passed. Nice work!`
+      ? `All ${results.length} check${results.length === 1 ? '' : 's'} passed. Nice work!${solutionBlock ? `\n\n${solutionBlock}` : ''}`
       : failedToRun
-        ? 'Your code did not finish, so the checks could not pass. Fix the error, then submit again.'
-        : `${passedCount} of ${results.length} checks passed. Open the Tests tab to see what missed, then submit again.`)
+        ? `Your code did not finish, so the checks could not pass. Fix the error, then submit again.${explanation ? ` ${explanation}` : ''}`
+        : `${passedCount} of ${results.length} checks passed. Open the Tests tab to see what missed, then submit again.${explanation ? ` ${explanation}` : ''}`)
   }
 
   function submitAnswer() {
@@ -1397,17 +1456,18 @@ function EditorWorkspace({ starterCode, language, expectedOutput, title, topic, 
     setOutput('')
     setRunStatus('idle')
     setExecutionStatus('idle')
+    setTestResults(null)
     setFeedback('')
   }
 
   return <section className="editor-workspace">
-      <div className="editor-toolbar"><div className="editor-file"><span className="file-language-icon">{language === 'javascript' ? 'JS' : language === 'html' ? 'HTML' : language.toUpperCase()}</span><span>{`${title.toLowerCase().replaceAll(' ', '-')}.${language === 'javascript' ? 'js' : language}`}</span><span className="editor-unsaved" /></div><div className="editor-controls"><span className="editor-language">{language === 'html' ? 'HTML' : 'JavaScript'}</span><button className="editor-tool" onClick={resetCode} aria-label="Reset code" title="Reset code"><RotateCcw size={15} /></button><Button variant="run" onClick={runCode} disabled={runStatus === 'running'}><Play size={14} fill="currentColor" />Run</Button></div></div>
+      <div className="editor-toolbar"><div className="editor-file"><span className="file-language-icon">{language === 'javascript' ? 'JS' : language === 'html' ? 'HTML' : language === 'python' ? 'PY' : language.toUpperCase()}</span><span>{`${title.toLowerCase().replaceAll(' ', '-')}.${language === 'javascript' ? 'js' : language === 'python' ? 'py' : language}`}</span><span className="editor-unsaved" /></div><div className="editor-controls"><span className="editor-language">{language === 'html' ? 'HTML' : language === 'python' ? 'Python' : 'JavaScript'}</span><button className="editor-tool" onClick={resetCode} aria-label="Reset code" title="Reset code"><RotateCcw size={15} /></button><Button variant="run" onClick={runCode} disabled={runStatus === 'running'}><Play size={14} fill="currentColor" />Run</Button></div></div>
     <div className="monaco-wrap"><Editor height="340px" language={language} theme="vs-dark" value={code} onChange={(value) => { const nextCode = value ?? ''; setCode(nextCode); onCodeChange?.(nextCode) }} options={{ minimap: { enabled: false }, fontSize: 13, lineHeight: 22, padding: { top: 16, bottom: 12 }, scrollBeyondLastLine: false, wordWrap: 'on', automaticLayout: true, fontFamily: '"IBM Plex Mono", Consolas, monospace', lineNumbersMinChars: 3, renderLineHighlight: 'gutter', scrollbar: { verticalScrollbarSize: 7, horizontalScrollbarSize: 7 }, suggestOnTriggerCharacters: true }} /></div>
-    <CodeRunner key={runId} code={code} language={language} runId={runId} onComplete={receiveRun} />
+    {language !== 'python' && <CodeRunner key={runId} code={code} language={language} runId={runId} onComplete={receiveRun} />}
     <div className="output-panel"><div className="output-header"><div className="output-tabs"><button className={activeOutputTab === 'output' ? 'output-tab-active' : ''} onClick={() => setActiveOutputTab('output')}><Terminal size={14} />Output</button><button className={activeOutputTab === 'feedback' ? 'output-tab-active' : ''} onClick={() => setActiveOutputTab('feedback')}><Sparkles size={14} />Feedback</button><button className={activeOutputTab === 'tests' ? 'output-tab-active' : ''} onClick={() => setActiveOutputTab('tests')}><ListChecks size={14} />Tests{testResults ? ` ${passedTestCount}/${testResults.length}` : ''}</button></div><span className={`execution-status execution-${runStatus}`}>{runStatus === 'running' ? 'Running' : runStatus === 'success' ? 'Execution succeeded' : runStatus === 'error' ? executionStatus === 'compile_error' ? 'Compile error' : executionStatus === 'runtime_error' ? 'Runtime error' : executionStatus === 'timeout' || executionStatus === 'time_limit' ? 'Time limit' : executionStatus === 'infrastructure_error' ? 'Service unavailable' : 'Execution failed' : 'Ready'}</span></div>
       {activeOutputTab === 'output' ? <pre className={`output-content ${runStatus === 'error' ? 'output-error' : ''}`}>{output || 'Run your code to see what happens.'}</pre> : activeOutputTab === 'tests' ? <div className="test-results">{testResults ? testResults.map((testResult, index) => <div key={index} className={`test-result-row ${testResult.passed ? 'test-result-pass' : 'test-result-fail'}`}><span className="test-result-icon">{testResult.passed ? <Check size={13} /> : <X size={13} />}</span><div className="test-result-copy"><strong>{testResult.description}</strong><small>Expected: <code>{String(testResult.expected ?? '')}</code></small>{!testResult.passed && <small>Got: <code>{String(testResult.actual ?? '(no output)')}</code></small>}</div></div>) : <p className="test-results-empty">Submit your answer to check it against every test case.</p>}</div> : <div className={`feedback-content ${testResults && passedAllTests(testResults) ? 'feedback-success' : ''}`}>{feedback ? <TutorRichText text={feedback} /> : 'Submit your answer for a check, or ask for a hint when you need a nudge.'}</div>}
     </div>
-    <div className="editor-footer"><div className="editor-footer-left"><button className="editor-action" onClick={getHint} disabled={busy}><Lightbulb size={15} />Get a hint</button><button className="editor-action" onClick={explainError} disabled={busy}><CircleHelp size={15} />Explain my error</button><button className="editor-action" onClick={submitAnswer}><CheckCircle2 size={15} />Submit answer</button></div><div className="editor-footer-right"><span className="safe-runtime"><ShieldCheck size={14} />Runs in an isolated browser frame</span>{onPrevious && <Button onClick={onPrevious} disabled={lessons.findIndex((lesson) => lesson.id === context?.id) <= 0}><ArrowLeft size={14} />Previous</Button>}{onNext && <Button onClick={onNext}>Next lesson<ArrowRight size={14} /></Button>}</div></div>
+    <div className="editor-footer"><div className="editor-footer-left"><button className="editor-action" onClick={getHint} disabled={busy}><Lightbulb size={15} />Get a hint</button><button className="editor-action" onClick={explainError} disabled={busy}><CircleHelp size={15} />Explain my error</button><button className="editor-action" onClick={submitAnswer}><CheckCircle2 size={15} />Submit answer</button></div><div className="editor-footer-right"><span className="safe-runtime"><ShieldCheck size={14} />{language === 'python' ? 'Runs in a sandboxed Python worker' : 'Runs in an isolated browser frame'}</span>{onPrevious && <Button onClick={onPrevious} disabled={lessons.findIndex((lesson) => lesson.id === context?.id) <= 0}><ArrowLeft size={14} />Previous</Button>}{onNext && <Button onClick={onNext}>Next lesson<ArrowRight size={14} /></Button>}</div></div>
     {attempts.length > 0 && <section className="submissions-panel">
       <div className="submissions-head"><div><span className="eyebrow">YOUR HISTORY</span><strong>{attempts.length} previous submission{attempts.length === 1 ? '' : 's'} for this exercise</strong></div><button type="button" className="text-link" onClick={() => setShowSubmissions((value) => !value)}>{showSubmissions ? 'Hide submissions' : 'Show submissions'}<ChevronDown className={showSubmissions ? 'rotate-icon' : ''} size={13} /></button></div>
       {showSubmissions && <div className="submission-list">{attempts.slice(0, 8).map((submission) => {
@@ -1494,6 +1554,8 @@ function Practice({ progress, authUser, onRecordAttempt, focusExerciseId = null,
   const exercises = language === 'All languages' ? practiceExercises : practiceExercises.filter((exercise) => exercise.language === language.toLowerCase())
   const active = practiceExercises.find((exercise) => exercise.id === activeId)
   const activeAttempts = active ? progress.attempts.filter((attempt) => attempt.exerciseId === active.id || (!attempt.exerciseId && attempt.title === active.title)) : []
+  const activePassed = activeAttempts.some((attempt) => attempt.passed)
+  const languageLabel = (value) => value === 'html' ? 'HTML' : value === 'python' ? 'Python' : 'JavaScript'
 
   useEffect(() => { setShowHint(false) }, [activeId])
   useEffect(() => {
@@ -1504,11 +1566,11 @@ function Practice({ progress, authUser, onRecordAttempt, focusExerciseId = null,
 
   if (active) return <div className="page-content workspace-page">
     <button className="back-link" onClick={() => setActiveId(null)}><ArrowLeft size={15} />Back to practice</button>
-    <div className="workspace-heading"><div><div className="lesson-row-meta"><span>{active.topic}</span><i />{active.difficulty}<i /><Code2 size={13} />{active.language === 'html' ? 'HTML' : 'JavaScript'}</div><h1>{active.title}</h1><p>{active.prompt}</p></div><span className="lesson-state"><Target size={15} />Practice</span></div>
+    <div className="workspace-heading"><div><div className="lesson-row-meta"><span>{active.topic}</span><i />{active.difficulty}<i /><Code2 size={13} />{languageLabel(active.language)}</div><h1>{active.title}</h1><p>{active.prompt}</p></div><span className="lesson-state"><Target size={15} />Practice</span></div>
     <div className="workspace-grid">
       <section className="lesson-instructions">
         <div className="workspace-section-title"><span className="step-number">01</span><div><span className="eyebrow">THE TASK</span><h2>What to build</h2></div></div>
-        <p className="lesson-explanation">{active.prompt}</p>
+        <p className="lesson-explanation">{active.instructions || active.prompt}</p>
         <div className="objective-box"><div className="objective-icon"><Target size={17} /></div><div><span>YOUR OBJECTIVE</span><strong>{active.prompt}</strong></div></div>
         <div className="instruction-divider" />
         <div className="workspace-section-title compact-title"><span className="step-number">02</span><div><span className="eyebrow">CHECK YOUR WORK</span><h2>Expected output</h2></div></div>
@@ -1516,18 +1578,20 @@ function Practice({ progress, authUser, onRecordAttempt, focusExerciseId = null,
         <div className="expected-output"><span>EXPECTED OUTPUT</span><code>{active.expectedOutput.split('\n').map((line, index) => <span key={index}>{line}</span>)}</code></div>
         {(active.testCases?.length || 0) > 1 && <div className="test-case-list"><span className="eyebrow">TESTS ({active.testCases.length})</span>{active.testCases.map((testCase, index) => <span key={index} className="test-case-item"><span className="test-case-index">{index + 1}</span>{testCase.description}</span>)}</div>}
         <button className="example-toggle" onClick={() => setShowHint((value) => !value)}><Lightbulb size={15} />{showHint ? 'Hide hint' : 'Show hint'}<ChevronDown className={showHint ? 'rotate-icon' : ''} size={14} /></button>
-        {showHint && <pre className="example-code">{active.hint}</pre>}
+        {showHint && <pre className="example-code">{active.hints?.length ? active.hints.map((item, index) => `${index + 1}. ${item}`).join('\n') : active.hint}</pre>}
+        {!activePassed && activeAttempts.length > 0 && active.explanation && <p className="review-note">{active.explanation}</p>}
+        {activePassed && active.solution && <div className="solution-panel"><span className="eyebrow">ONE CLEAN SOLUTION</span><pre className="example-code">{active.solution}</pre>{active.solutionExplanation && <p className="lesson-explanation">{active.solutionExplanation}</p>}</div>}
       </section>
-      <EditorWorkspace key={active.id} starterCode={active.starterCode} language={active.language} expectedOutput={active.expectedOutput} title={active.title} topic={active.topic} onRecordAttempt={onRecordAttempt} hint={active.hint} context={active} isSignedIn={Boolean(authUser)} skillLevel={progress.skillLevel} exerciseId={active.id} lessonId={active.lessonId} testCases={active.testCases || []} attempts={activeAttempts} />
+      <EditorWorkspace key={active.id} starterCode={active.starterCode} language={active.language} expectedOutput={active.expectedOutput} title={active.title} topic={active.topic} onRecordAttempt={onRecordAttempt} hint={active.hint} context={active} isSignedIn={Boolean(authUser)} skillLevel={progress.skillLevel} exerciseId={active.id} lessonId={active.lessonId} testCases={active.testCases || []} attempts={activeAttempts} explanation={active.explanation} solution={active.solution} solutionExplanation={active.solutionExplanation} />
     </div>
   </div>
 
   return <div className="page-content"><PageIntro eyebrow="RETRIEVE, APPLY, IMPROVE" title="Practice" description="Short exercises help new ideas stick. Try, check, and try again." action={<span className="learning-count"><Target size={15} />{practiceExercises.length} exercises</span>} /><div className="practice-summary"><div className="practice-summary-icon"><Award size={20} /></div><div><strong>Practice at your own pace</strong><span>These starter exercises use the same concepts as your lessons.</span></div><span className="practice-summary-count">{progress.attempts.filter((attempt) => attempt.passed).length} passed</span></div>
     {recommendations.length > 0 && <section className="mastery-panel practice-recommend"><div className="panel-heading"><div><span className="eyebrow">BASED ON YOUR RESULTS</span><h2>Recommended practice</h2></div><span className="topics-caption">Built from failed attempts and open mistakes</span></div><div className="practice-recommend-list">{recommendations.map((exercise) => <button type="button" key={exercise.id} className="practice-recommend-item" onClick={() => setActiveId(exercise.id)}><span className="lesson-tag">{exercise.topic}</span><strong>{exercise.title}</strong><small>{weakness.get(exercise.topic)} signal{weakness.get(exercise.topic) === 1 ? '' : 's'} to work on · {exercise.difficulty}</small><span className="practice-recommend-open">Open<ArrowRight size={13} /></span></button>)}</div></section>}
-    <div className="filter-row"><div className="filter-caption">FILTER <span>{language === 'All languages' ? 'All exercises' : language === 'html' ? 'HTML exercises' : 'JavaScript exercises'}</span></div><div className="filter-controls"><label className="select-wrap"><span className="sr-only">Practice language</span><select value={language} onChange={(event) => setLanguage(event.target.value)}><option>All languages</option><option value="javascript">JavaScript</option><option value="html">HTML</option></select><ChevronDown size={14} /></label></div></div>
+    <div className="filter-row"><div className="filter-caption">FILTER <span>{language === 'All languages' ? 'All exercises' : language === 'html' ? 'HTML exercises' : language === 'python' ? 'Python exercises' : 'JavaScript exercises'}</span></div><div className="filter-controls"><label className="select-wrap"><span className="sr-only">Practice language</span><select value={language} onChange={(event) => setLanguage(event.target.value)}><option>All languages</option><option value="javascript">JavaScript</option><option value="html">HTML</option><option value="python">Python</option></select><ChevronDown size={14} /></label></div></div>
     <div className="exercise-grid">{exercises.map((exercise) => {
       const result = exerciseResults.get(exercise.id)
-      return <article className="exercise-card" key={exercise.id}><div className="exercise-card-top"><span className="exercise-number">{exercise.language === 'html' ? 'HTML' : 'JS'}</span><span className="difficulty-tag">{exercise.difficulty}</span></div><span className="lesson-tag">{exercise.topic}</span><h2>{exercise.title}</h2><p>{exercise.prompt}</p><div className="exercise-card-footer"><span className={result?.passed ? 'practice-result-passed' : result ? 'practice-result-retry' : ''}>{result?.passed ? <><CheckCircle2 size={14} />Passed</> : result ? <><RotateCcw size={14} />Needs another try</> : <><Clock3 size={14} />5 min</>}</span><Button onClick={() => setActiveId(exercise.id)}>Open exercise<ArrowRight size={14} /></Button></div></article>
+      return <article className="exercise-card" key={exercise.id}><div className="exercise-card-top"><span className="exercise-number">{exercise.language === 'html' ? 'HTML' : exercise.language === 'python' ? 'PY' : 'JS'}</span><span className="difficulty-tag">{exercise.difficulty}</span></div><span className="lesson-tag">{exercise.topic}</span><h2>{exercise.title}</h2><p>{exercise.prompt}</p><div className="exercise-card-footer"><span className={result?.passed ? 'practice-result-passed' : result ? 'practice-result-retry' : ''}>{result?.passed ? <><CheckCircle2 size={14} />Passed</> : result ? <><RotateCcw size={14} />Needs another try</> : <><Clock3 size={14} />5 min</>}</span><Button onClick={() => setActiveId(exercise.id)}>Open exercise<ArrowRight size={14} /></Button></div></article>
     })}</div>
   </div>
 }
@@ -1565,8 +1629,24 @@ function TutorCodeBlock({ language, code, fileName, onSendCode }) {
   const [copied, setCopied] = useState(false)
   const [runId, setRunId] = useState(0)
   const [result, setResult] = useState(null)
+  const [pythonLog, setPythonLog] = useState('')
   const runnable = runnableTutorLanguage(language)
   const label = fileName || (language ? language.toUpperCase() : 'CODE')
+  async function runSnippet() {
+    setResult(null)
+    if (language !== 'python') {
+      setRunId((value) => value + 1)
+      return
+    }
+    setPythonLog('Starting Python...')
+    const output = await runPython(code, {
+      onStatus: (status) => {
+        if (status === 'loading') setPythonLog('Downloading the Python runtime... the first run can take a few seconds.')
+      },
+    })
+    setPythonLog('')
+    setResult(output)
+  }
   async function copyCode() {
     try {
       await navigator.clipboard.writeText(code)
@@ -1577,12 +1657,15 @@ function TutorCodeBlock({ language, code, fileName, onSendCode }) {
     }
   }
   return <div className="tutor-code">
-    <div className="tutor-code-head"><span>{label}</span><div className="tutor-code-actions"><button type="button" onClick={copyCode}>{copied ? <Check size={13} /> : <Copy size={13} />}{copied ? 'Copied' : 'Copy'}</button>{runnable && <button type="button" onClick={() => { setResult(null); setRunId((value) => value + 1) }}><Play size={13} />Run</button>}{onSendCode && <button type="button" onClick={() => onSendCode({ language, code, fileName })}><Braces size={13} />Open in Playground</button>}</div></div>
+    <div className="tutor-code-head"><span>{label}</span><div className="tutor-code-actions"><button type="button" onClick={copyCode}>{copied ? <Check size={13} /> : <Copy size={13} />}{copied ? 'Copied' : 'Copy'}</button>{runnable && <button type="button" onClick={runSnippet}><Play size={13} />Run</button>}{onSendCode && <button type="button" onClick={() => onSendCode({ language, code, fileName })}><Braces size={13} />Open in Playground</button>}</div></div>
     <pre><code>{code}</code></pre>
-    {runId > 0 && runnable && <div className={`tutor-run ${result?.error ? 'tutor-run-error' : ''}`}>
+    {language !== 'python' && runId > 0 && runnable && <div className={`tutor-run ${result?.error ? 'tutor-run-error' : ''}`}>
       <CodeRunner key={runId} code={code} language={language} runId={runId} onComplete={setResult} />
       {language !== 'html' && <pre>{result ? (result.error || result.output || '(No output yet)') : 'Running...'}</pre>}
       {language === 'html' && result?.error && <pre>{result.error}</pre>}
+    </div>}
+    {(pythonLog || (language === 'python' && result)) && <div className={`tutor-run ${result?.error ? 'tutor-run-error' : ''}`}>
+      <pre>{pythonLog || (result.error || result.output || '(No output yet)')}</pre>
     </div>}
   </div>
 }
@@ -1604,7 +1687,7 @@ function TutorMessage({ message, displayName, onRetry, onSendCode }) {
         {!isUser && modeInfo && <span className="message-mode">{modeInfo.label}</span>}
         {message.mode === 'demo' && <span>DEMO RESPONSE</span>}
         {message.mode === 'error' && <span>CONNECTION PROBLEM</span>}
-        {!isUser && message.tutorLanguage && <span>{message.tutorLanguage === 'html' ? 'HTML' : 'JavaScript'} context</span>}
+        {!isUser && message.tutorLanguage && <span>{message.tutorLanguage === 'html' ? 'HTML' : message.tutorLanguage === 'python' ? 'Python' : 'JavaScript'} context</span>}
       </div>
       {isUser
         ? <p className="tutor-user-text">{message.content}</p>
@@ -1747,7 +1830,7 @@ function ProgressPage({ progress, lessons, loading = false }) {
   const attemptsByTopic = topics.map((topic) => {
     const lesson = builtInLessons.find((item) => item.topic === topic)
     const topicAttempts = progress.attempts.filter((attempt) => attempt.topic === topic)
-    return { topic, language: lesson?.language === 'html' ? 'HTML' : 'JS', count: topicAttempts.length, passed: topicAttempts.filter((attempt) => attempt.passed).length }
+    return { topic, language: lesson?.language === 'html' ? 'HTML' : lesson?.language === 'python' ? 'PY' : 'JS', count: topicAttempts.length, passed: topicAttempts.filter((attempt) => attempt.passed).length }
   })
   const levelSteps = [['Beginner', 0], ['Intermediate', plan.intermediateAt], ['Advanced', plan.advancedAt]]
   const activeMastery = personal.mastery.filter((entry) => entry.status !== 'Not Started')
@@ -1830,7 +1913,7 @@ function MistakeHistoryPage({ progress, lessons, loading = false, onOpenLesson, 
             return <div className={`mistake-row ${row.resolved ? 'mistake-row-resolved' : ''}`} key={row.id}>
               <span className={`attempt-status ${row.resolved ? 'attempt-passed' : 'attempt-review'}`}>{row.resolved ? <Check size={14} /> : <RotateCcw size={14} />}</span>
               <div className="mistake-row-copy">
-                <strong>{row.topic || 'General practice'} <span className="mistake-type">{row.errorType || 'incorrect output'}</span>{row.language && <span className="mistake-language">{row.language === 'html' ? 'HTML' : row.language === 'javascript' ? 'JS' : row.language}</span>}{row.occurrences > 1 && <span className="mistake-occurrences">×{row.occurrences}</span>}</strong>
+                <strong>{row.topic || 'General practice'} <span className="mistake-type">{row.errorType || 'incorrect output'}</span>{row.language && <span className="mistake-language">{row.language === 'html' ? 'HTML' : row.language === 'javascript' ? 'JS' : row.language === 'python' ? 'PY' : row.language}</span>}{row.occurrences > 1 && <span className="mistake-occurrences">×{row.occurrences}</span>}</strong>
                 <span className="mistake-message">{row.errorMessage || 'No message recorded'}</span>
                 {(lesson || exercise) && <span className="mistake-refs">{lesson ? `Lesson: ${lesson.title}` : `Exercise: ${exercise.title}`}</span>}
                 {row.suggestedFix && <span className="mistake-fix"><strong>Suggested fix:</strong> {row.suggestedFix}</span>}

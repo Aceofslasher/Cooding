@@ -1,5 +1,5 @@
-const EXTENSION_LANGUAGE = { html: 'html', css: 'css', js: 'javascript' }
-const LANGUAGE_EXTENSION = { html: 'html', css: 'css', javascript: 'js' }
+const EXTENSION_LANGUAGE = { html: 'html', css: 'css', js: 'javascript', py: 'python' }
+const LANGUAGE_EXTENSION = { html: 'html', css: 'css', javascript: 'js', python: 'py' }
 
 export function languageForFileName(name = '') {
   const extension = String(name).trim().split('.').pop().toLowerCase()
@@ -14,9 +14,9 @@ export function sanitizeFileName(raw, languageHint = null) {
     .replace(/^[-.]+|-+$/g, '')
     .slice(0, 48)
   if (!base) base = 'file'
-  if (!/\.(html|css|js)$/i.test(base)) {
+  if (!/\.(html|css|js|py)$/i.test(base)) {
     const guess = languageHint
-      || (base.toLowerCase().includes('style') ? 'css' : base.toLowerCase().includes('html') ? 'html' : 'javascript')
+      || (base.toLowerCase().includes('style') ? 'css' : base.toLowerCase().includes('html') ? 'html' : base.toLowerCase().startsWith('py') || base.toLowerCase().includes('python') ? 'python' : 'javascript')
     base = `${base}.${LANGUAGE_EXTENSION[guess] || 'js'}`
   }
   return base
@@ -52,6 +52,7 @@ export function starterContentFor(name, language = languageForFileName(name)) {
 </html>`
   }
   if (language === 'css') return `/* Styles for your page */\nbody {\n  font-family: system-ui, sans-serif;\n}\n`
+  if (language === 'python') return `# Python for ${name}\nprint("Hello from ${name}")\n`
   return `// JavaScript for your page\nconsole.log('Hello from ${name}');\n`
 }
 
@@ -98,7 +99,7 @@ export function deletePlaygroundFile(files = [], name) {
 export function normalizePlaygroundFiles(value) {
   if (!Array.isArray(value)) return null
   const files = value
-    .filter((file) => file && typeof file.name === 'string' && typeof file.content === 'string' && /\.(html|css|js)$/i.test(file.name))
+    .filter((file) => file && typeof file.name === 'string' && typeof file.content === 'string' && /\.(html|css|js|py)$/i.test(file.name))
     .map((file) => ({ name: file.name.slice(0, 80), language: languageForFileName(file.name), content: file.content.slice(0, 200_000) }))
   return files.length ? files : null
 }

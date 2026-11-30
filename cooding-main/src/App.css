@@ -288,6 +288,15 @@
 .example-toggle > svg:last-child { margin-left: auto; transition: transform .15s ease; }
 .rotate-icon { transform: rotate(180deg); }
 .example-code { overflow-x: auto; margin: 8px 0 0; padding: 9px; border-radius: 4px; background: #222c29; color: #dce9df; font: 9px/1.65 'IBM Plex Mono', monospace; white-space: pre-wrap; }
+.lesson-syntax { margin-top: 12px; padding: 10px 11px; border: 1px solid var(--line); border-left: 3px solid var(--green); border-radius: 4px; background: #f6f9f5; }
+.lesson-syntax > span { display: block; margin-bottom: 6px; color: var(--green-dark); font-size: 8px; font-weight: 700; letter-spacing: .6px; }
+.lesson-syntax pre { margin: 0; overflow-x: auto; color: #31403a; font: 9px/1.7 'IBM Plex Mono', monospace; white-space: pre-wrap; }
+.common-mistakes { margin-top: 12px; }
+.common-mistakes ul { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 6px; color: #4b5d55; font-size: 9px; line-height: 1.6; }
+.common-mistakes li::marker { color: var(--amber); }
+.review-note { margin-top: 10px; padding: 9px 11px; border-left: 3px solid var(--amber); border-radius: 4px; background: var(--amber-soft); color: #6b4a12; font-size: 9px; line-height: 1.6; }
+.solution-panel { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.solution-panel .eyebrow { color: var(--green-dark); }
 .quiz-panel { margin-top: 13px; padding: 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .quiz-heading { display: flex; align-items: center; gap: 9px; }
 .quiz-icon { display: grid; width: 29px; height: 29px; flex: 0 0 auto; place-items: center; border-radius: 5px; background: var(--blue-soft); color: var(--blue); }
@@ -544,6 +553,7 @@
 .topic-language { display: inline-flex; width: fit-content; padding: 2px 6px; border-radius: 3px; font-size: 7px; font-weight: 700; letter-spacing: .4px; }
 .topic-language-js { background: var(--amber-soft); color: var(--amber); }
 .topic-language-html { background: var(--blue-soft); color: var(--blue); }
+.topic-language-py { background: var(--green-soft); color: var(--green-dark); }
 .skill-level-steps { display: flex; gap: 6px; margin-bottom: 11px; }
 .skill-level-steps > span { flex: 1; padding: 7px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface-soft); }
 .skill-level-steps strong, .skill-level-steps small { display: block; }

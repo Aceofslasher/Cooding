@@ -1,7 +1,8 @@
 import { getAuthHeaders } from './supabase'
 
-function localTutorReply({ question, code, error, context, mode = 'learning' }) {
+function localTutorReply({ question, code, error, context, mode = 'learning', relatedLanguage = 'javascript' }) {
   const prompt = [question, error].filter(Boolean).join(' ').toLowerCase()
+  const isPython = relatedLanguage === 'python'
   let explanation
 
   if (mode === 'explain') {
@@ -15,6 +16,14 @@ function localTutorReply({ question, code, error, context, mode = 'learning' }) 
   }
   if (mode === 'hint' || prompt.includes('hint') || prompt.includes('stuck')) {
     explanation = context?.hint || 'Try splitting the task into one small step. What value do you need first, and what should the program do with it?'
+  } else if (isPython && (prompt.includes('indentationerror') || prompt.includes('indented block') || prompt.includes('unexpected indent'))) {
+    explanation = 'Python uses indentation to mark blocks. The line after a colon such as if, for, def, or else needs a consistent indent, usually four spaces — and you should not mix tabs and spaces.'
+  } else if (isPython && prompt.includes('nameerror')) {
+    explanation = 'A NameError means Python cannot find that name. Check the spelling, and make sure the variable is assigned before the line that uses it. Python is case sensitive, so Name and name are different.'
+  } else if (isPython && prompt.includes('typeerror')) {
+    explanation = 'A TypeError usually means two values of different types were combined, such as text plus a number. Convert one side first, for example with int() or str(), then try again.'
+  } else if (isPython) {
+    explanation = `Let's trace this Python code one line at a time. ${context?.objective ? `The goal is to ${context.objective.toLowerCase()} ` : ''}What does the first line do, and what value do you expect next?`
   } else if (prompt.includes('undefined') || prompt.includes('referenceerror')) {
     explanation = 'This usually means JavaScript cannot find a variable with that name. Check the spelling and make sure the variable is declared before this line runs.'
   } else if (prompt.includes('syntax') || prompt.includes('unexpected')) {

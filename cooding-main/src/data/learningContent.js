@@ -1,4 +1,6 @@
 import { htmlLessons } from './htmlLessons.js'
+import { pythonLessons, pythonQuizzes } from './pythonLessons.js'
+import { pythonExercises } from './pythonExercises.js'
 
 const lessonData = [
   {
@@ -966,7 +968,7 @@ const w3schoolsReferences = {
   performance: 'js/js_timing.asp',
 }
 
-export const lessons = [...lessonData, ...htmlLessons].map((lesson) => ({
+export const lessons = [...lessonData, ...htmlLessons, ...pythonLessons].map((lesson) => ({
   ...lesson,
   referenceUrl: lesson.referenceUrl || `https://www.w3schools.com/${w3schoolsReferences[lesson.id] || 'js/default.asp'}`,
 }))
@@ -1044,6 +1046,7 @@ export const lessonQuizzes = {
   'html-semantic': { question: 'Which element marks the main navigation area of a page?', choices: ['<nav>', '<div>', '<menu>'], answer: 0 },
   'html-media': { question: 'Which attribute adds play and pause controls to a video?', choices: ['controls', 'autoplay', 'poster'], answer: 0 },
   'html-meta': { question: 'Where do meta tags belong?', choices: ['Inside <body>', 'Inside <head>', 'After </html>'], answer: 1 },
+  ...pythonQuizzes,
 }
 
 export const practiceExercises = [
@@ -1103,6 +1106,7 @@ export const practiceExercises = [
     { description: 'The link shows the W3Schools text', expectedOutput: 'W3Schools', mode: 'exact' },
     { description: 'Includes W3Schools', expectedOutput: 'W3Schools', mode: 'includes' },
   ] },
+  ...pythonExercises,
 ]
 
 export const emptyProgress = {

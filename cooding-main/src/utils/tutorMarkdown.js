@@ -99,4 +99,4 @@ export function parseInline(text) {
   return tokens
 }
 
-export const runnableTutorLanguage = (language) => language === 'javascript' || language === 'html'
+export const runnableTutorLanguage = (language) => language === 'javascript' || language === 'html' || language === 'python'
