@@ -94,6 +94,22 @@ function Button({ children, variant = 'secondary', className = '', ...props }) {
   return <button className={`button button-${variant} ${className}`} {...props}>{children}</button>
 }
 
+function readRecoveryLanding() {
+  try {
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+    const query = new URLSearchParams(window.location.search)
+    const error = hash.get('error_description') || query.get('error_description')
+    if (hash.get('error') || query.get('error')) {
+      return { error: error ? error.replaceAll('+', ' ') : 'This password reset link is invalid or has expired.' }
+    }
+    if (hash.get('type') === 'recovery' || query.get('type') === 'recovery') return { error: null }
+    if (query.get('code')) return { error: null }
+  } catch {
+    // Unreadable URL falls through to the normal app.
+  }
+  return null
+}
+
 function mergeCloudProgress(fresh, previous, keepLocal) {
   return {
     ...previous,
@@ -144,6 +160,7 @@ function App() {
   const [tutorPrefill, setTutorPrefill] = useState(null)
   const [cloudLoading, setCloudLoading] = useState(false)
   const [authReady, setAuthReady] = useState(!supabase)
+  const [recovery, setRecovery] = useState(readRecoveryLanding)
   const tutorConversationRef = useRef(null)
   const tutorConversationPromise = useRef(null)
   const savedMessageIds = useRef(new Set())
@@ -199,8 +216,12 @@ function App() {
     }).catch(() => {
       if (active) setAuthReady(true)
     })
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       applySession(session)
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecovery({ error: null })
+        window.history.replaceState(null, '', window.location.pathname)
+      }
     })
     return () => {
       active = false
@@ -435,6 +456,14 @@ function App() {
     setMobileNavOpen(false)
   }
 
+  function finishRecovery(updated) {
+    setRecovery(null)
+    window.history.replaceState(null, '', window.location.pathname)
+    supabase?.auth.signOut().catch(() => {})
+    setPage('settings')
+    setToast(updated ? 'Your password has been successfully updated! Sign in with your new password.' : 'Request a new password reset link from Profile & settings.')
+  }
+
   function addCustomLessons(additions) {
     const updatedLessons = [...customLessons, ...additions]
     try {
@@ -483,6 +512,8 @@ function App() {
   }
 
   const activeTitle = pageTitles[page] || 'Overview'
+
+  if (recovery) return <ResetPasswordPage initialError={recovery.error} onFinished={finishRecovery} />
 
   return (
     <div className="app-shell">
@@ -2041,6 +2072,7 @@ function AuthPanel({ authUser, onSignOut }) {
   const [showPassword, setShowPassword] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [forgot, setForgot] = useState(false)
 
   async function authenticate(mode) {
     if (!email.trim() || password.length < 8) {
@@ -2067,7 +2099,7 @@ function AuthPanel({ authUser, onSignOut }) {
     }
   }
 
-  return <section className="auth-panel"><div className="settings-section-heading"><span className="settings-section-icon"><LockKeyhole size={16} /></span><div><h2>Account & cloud sync</h2><p>{authUser ? 'Your learning records are linked to your account.' : 'Sign in to sync progress securely with Supabase.'}</p></div></div>{!isCloudConfigured ? <div className="auth-unavailable">Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> to <code>.env.local</code>, then restart the app to enable authentication.</div> : authUser ? <div className="auth-signed-in"><div><span className="online-dot" /><strong>{authUser.email}</strong></div><Button onClick={onSignOut}><LockKeyhole size={14} />Sign out</Button></div> : <form onSubmit={(event) => { event.preventDefault(); authenticate('signin') }}><label className="field-label">Email<input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} /></label><label className="field-label">Password<span className="field-with-icon"><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" minLength={8} required value={password} onChange={(event) => setPassword(event.target.value)} /><button type="button" className="field-icon-button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword((value) => !value)}>{showPassword ? <EyeOff size={15} /> : <Eye size={15} />}</button></span></label><div className="auth-actions"><Button variant="dark" type="submit" disabled={busy}>{busy ? 'Please wait...' : 'Sign in'}</Button><button type="button" className="auth-signup" disabled={busy} onClick={() => authenticate('signup')}>Create account</button></div>{message && <p className="auth-message" role="status">{message}</p>}</form>}</section>
+  return <section className="auth-panel"><div className="settings-section-heading"><span className="settings-section-icon"><LockKeyhole size={16} /></span><div><h2>Account & cloud sync</h2><p>{authUser ? 'Your learning records are linked to your account.' : 'Sign in to sync progress securely with Supabase.'}</p></div></div>{!isCloudConfigured ? <div className="auth-unavailable">Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> to <code>.env.local</code>, then restart the app to enable authentication.</div> : authUser ? <div className="auth-signed-in"><div><span className="online-dot" /><strong>{authUser.email}</strong></div><Button onClick={onSignOut}><LockKeyhole size={14} />Sign out</Button></div> : <form onSubmit={(event) => { event.preventDefault(); authenticate('signin') }}><label className="field-label">Email<input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} /></label><label className="field-label">Password<span className="field-with-icon"><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" minLength={8} required value={password} onChange={(event) => setPassword(event.target.value)} /><button type="button" className="field-icon-button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword((value) => !value)}>{showPassword ? <EyeOff size={15} /> : <Eye size={15} />}</button></span></label><div className="auth-actions"><Button variant="dark" type="submit" disabled={busy}>{busy ? 'Please wait...' : 'Sign in'}</Button><button type="button" className="auth-signup" disabled={busy} onClick={() => authenticate('signup')}>Create account</button><button type="button" className="auth-signup auth-forgot" disabled={busy} onClick={() => setForgot((value) => !value)}>{forgot ? 'Hide recovery' : 'Forgot password?'}</button></div>{message && <p className="auth-message" role="status">{message}</p>}{forgot && <div className="forgot-panel"><ForgotPasswordForm defaultEmail={email} /></div>}</form>}</section>
 }
 
 const countryOptions = ['Australia', 'Brazil', 'Canada', 'China', 'France', 'Germany', 'India', 'Indonesia', 'Italy', 'Japan', 'Mexico', 'Netherlands', 'Nigeria', 'Philippines', 'Poland', 'Singapore', 'South Africa', 'South Korea', 'Spain', 'Sweden', 'United Kingdom', 'United States', 'Other']
@@ -2208,6 +2240,7 @@ function PasswordForm({ authUser }) {
   const [visible, setVisible] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [forgot, setForgot] = useState(false)
   const signedIn = Boolean(authUser)
 
   useEffect(() => {
@@ -2220,7 +2253,6 @@ function PasswordForm({ authUser }) {
 
   async function updatePassword(event) {
     event.preventDefault()
-    if (!authUser) { setMessage('Sign in first, then you can set a new password.'); return }
     if (password.length < 8) { setMessage('Use at least 8 characters for your new password.'); return }
     if (password !== confirm) { setMessage('The two passwords do not match.'); return }
     setBusy(true)
@@ -2232,20 +2264,127 @@ function PasswordForm({ authUser }) {
       setPassword('')
       setConfirm('')
       setVisible(false)
-      setMessage('Password updated. Use it the next time you sign in.')
+      setMessage('Your password has been successfully updated!')
     }
     setBusy(false)
   }
 
+  if (!signedIn) {
+    return <section className="settings-form">
+      <div className="settings-section-heading"><span className="settings-section-icon"><KeyRound size={16} /></span><div><h2>Reset your password</h2><p>Enter your account email and we will send you a secure reset link. No sign-in needed.</p></div></div>
+      <ForgotPasswordForm />
+    </section>
+  }
+
   return <section className="settings-form">
-    <div className="settings-section-heading"><span className="settings-section-icon"><KeyRound size={16} /></span><div><h2>Change password</h2><p>{authUser ? 'Choose a new password for your account.' : 'Sign in to manage your password.'}</p></div></div>
+    <div className="settings-section-heading"><span className="settings-section-icon"><KeyRound size={16} /></span><div><h2>Change password</h2><p>Choose a new password for your account.</p></div></div>
     <form onSubmit={updatePassword}>
       <label className="field-label">New password<span className="field-with-icon"><input type={visible ? 'text' : 'password'} autoComplete="new-password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} required /><button type="button" className="field-icon-button" aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible((value) => !value)}>{visible ? <EyeOff size={15} /> : <Eye size={15} />}</button></span></label>
       <label className="field-label">Confirm new password<input type={visible ? 'text' : 'password'} autoComplete="new-password" minLength={8} value={confirm} onChange={(event) => setConfirm(event.target.value)} required /></label>
       <Button variant="dark" type="submit" disabled={busy}>{busy ? 'Updating...' : 'Update password'}</Button>
+      <button type="button" className="auth-signup forgot-toggle" onClick={() => setForgot((value) => !value)}>{forgot ? 'Hide password recovery' : 'Forgot password?'}</button>
     </form>
     {message && <p className="settings-message" role="status">{message}</p>}
+    {forgot && <div className="forgot-panel"><ForgotPasswordForm /></div>}
   </section>
+}
+
+function ForgotPasswordForm({ defaultEmail = '' }) {
+  const [email, setEmail] = useState(defaultEmail)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [sent, setSent] = useState(false)
+
+  async function requestReset(event) {
+    event.preventDefault()
+    const address = email.trim()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) { setMessage('Enter the email address you registered with.'); return }
+    if (!supabase) { setMessage('Password recovery needs Supabase to be configured on this site.'); return }
+    setBusy(true)
+    setMessage('')
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(address, {
+        redirectTo: `${window.location.origin}${window.location.pathname}`,
+      })
+      if (error) {
+        setMessage(error.message)
+      } else {
+        setSent(true)
+        setMessage('If that email belongs to an account, a reset link is on its way. Check your inbox and spam folder.')
+      }
+    } catch {
+      setMessage('Could not reach Supabase. Check your connection and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <form className="forgot-form" onSubmit={requestReset}>
+    <label className="field-label">Registered email<input type="email" autoComplete="email" placeholder="you@example.com" value={email} onChange={(event) => { setEmail(event.target.value); if (sent) { setSent(false); setMessage('') } }} required /></label>
+    <Button variant="dark" type="submit" disabled={busy}>{busy ? 'Sending link...' : sent ? 'Send again' : 'Send reset link'}</Button>
+    {message && <p className={`settings-message ${sent ? 'settings-message-success' : ''}`} role="status">{message}</p>}
+  </form>
+}
+
+function ResetPasswordPage({ initialError = '', onFinished }) {
+  const [error, setError] = useState(initialError)
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [visible, setVisible] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [success, setSuccess] = useState(false)
+  const timerRef = useRef(null)
+
+  useEffect(() => () => { if (timerRef.current) window.clearTimeout(timerRef.current) }, [])
+
+  async function updatePassword(event) {
+    event.preventDefault()
+    if (!supabase) { setError('Password recovery needs Supabase to be configured on this site.'); return }
+    if (password.length < 8) { setMessage('Use at least 8 characters for your new password.'); return }
+    if (password !== confirm) { setMessage('The two passwords do not match.'); return }
+    setBusy(true)
+    setMessage('')
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({ password })
+      if (updateError) {
+        if (updateError.name === 'AuthSessionMissingError' || /session/i.test(updateError.message)) {
+          setError('This password reset link is invalid or has expired. Request a new one below.')
+        } else {
+          setMessage(updateError.message)
+        }
+      } else {
+        setSuccess(true)
+        timerRef.current = window.setTimeout(() => onFinished(true), 4000)
+      }
+    } catch {
+      setMessage('Could not reach Supabase. Check your connection and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <div className="reset-page">
+    <div className="reset-brand"><span className="brand-mark"><Code2 size={20} strokeWidth={2.2} /></span><span className="brand-name">loop<span>wise</span></span></div>
+    <section className="reset-card">
+      {success ? <>
+        <div className="reset-success"><span className="reset-success-icon"><CheckCircle2 size={22} /></span><h1>Password updated</h1><p>Your password has been successfully updated! Taking you to the sign-in page...</p><Button variant="dark" onClick={() => onFinished(true)}>Go to sign in</Button></div>
+      </> : error ? <>
+        <div className="settings-section-heading"><span className="settings-section-icon"><KeyRound size={16} /></span><div><h1>Reset link problem</h1><p>{error}</p></div></div>
+        <ForgotPasswordForm />
+        <button type="button" className="auth-signup" onClick={() => onFinished(false)}>Back to sign in</button>
+      </> : <>
+        <div className="settings-section-heading"><span className="settings-section-icon"><KeyRound size={16} /></span><div><h1>Reset your password</h1><p>Choose a new password for your Loopwise account.</p></div></div>
+        <form onSubmit={updatePassword}>
+          <label className="field-label">New password<span className="field-with-icon"><input type={visible ? 'text' : 'password'} autoComplete="new-password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} required /><button type="button" className="field-icon-button" aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible((value) => !value)}>{visible ? <EyeOff size={15} /> : <Eye size={15} />}</button></span></label>
+          <label className="field-label">Confirm new password<input type={visible ? 'text' : 'password'} autoComplete="new-password" minLength={8} value={confirm} onChange={(event) => setConfirm(event.target.value)} required /></label>
+          <Button variant="dark" type="submit" disabled={busy}>{busy ? 'Updating...' : 'Update password'}</Button>
+          {message && <p className="settings-message settings-message-error" role="alert">{message}</p>}
+          <button type="button" className="auth-signup" onClick={() => onFinished(false)}>Back to sign in</button>
+        </form>
+      </>}
+    </section>
+  </div>
 }
 
 export default App

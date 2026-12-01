@@ -969,3 +969,32 @@
   .mistake-row-actions { width: 100%; }
   .dashboard-practice-copy small { white-space: normal; }
 }
+
+/* Password recovery */
+.auth-actions { flex-wrap: wrap; }
+.auth-signup.auth-forgot { margin-left: auto; }
+.forgot-panel { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.forgot-form { display: grid; gap: 2px; }
+.forgot-form > .button { justify-self: start; }
+.forgot-toggle { justify-self: start; margin-top: 2px; }
+.settings-message-success { border-color: var(--green); background: var(--green-soft); color: var(--green-dark); }
+.settings-message-error { border-color: var(--red); background: var(--red-soft); color: var(--red); }
+
+.reset-page { display: flex; min-height: 100vh; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 40px 16px; background: var(--page); color: var(--ink); }
+.reset-brand { display: flex; align-items: center; gap: 10px; }
+.reset-card { width: min(430px, 100%); padding: 26px 24px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.reset-card h1 { margin: 0 0 5px; font: 700 20px/1.25 'Manrope', sans-serif; }
+.reset-card .settings-section-heading p { margin: 0 0 16px; }
+.reset-card > .auth-signup { margin-top: 12px; padding: 0; }
+.reset-card form > .auth-signup { margin-top: 12px; }
+.reset-success { display: grid; justify-items: start; gap: 12px; }
+.reset-success h1 { margin: 0; }
+.reset-success p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.reset-success-icon { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 50%; background: var(--green-soft); color: var(--green-dark); }
+
+@media (max-width: 590px) {
+  .reset-page { justify-content: flex-start; padding-top: 56px; }
+  .reset-card { padding: 20px 16px; }
+  .auth-actions { gap: 8px; }
+  .auth-signup.auth-forgot { margin-left: 0; }
+}
